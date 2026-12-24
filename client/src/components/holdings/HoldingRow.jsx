@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { money, price, signedMoney, pct, tone, timeAgo } from '../../format.js';
-import { todayIST, niceDate } from './shared.js';
+import { todayIST, niceDate, isFund } from './shared.js';
 
 /** Shown instead of a purchase date when there is none: exports leave it blank and trackers like Google Finance ask for it. */
 function AddDate({ symbol, onClick, label = 'Add date' }) {
@@ -123,7 +123,9 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
     <>
     <tr>
       <td>
-        <strong>{h.symbol}</strong><div className="muted small">{h.name}</div>
+        {isFund(h.symbol)
+          ? <><strong>{h.name}</strong><div className="muted small">{h.symbol}</div></>
+          : <><strong>{h.symbol}</strong><div className="muted small">{h.name}</div></>}
         {h.portfolioName && <span className="mk-tag">{h.portfolioName}</span>}
         {h.splitPending && <span className="stale" title="A split or bonus issue is waiting for you to confirm it, above">Split to confirm</span>}
       </td>

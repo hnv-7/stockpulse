@@ -3,4 +3,6 @@ export const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone:
 export const niceDate = (d) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 export const shares = (q) => Number(q.toFixed(4)).toLocaleString('en-IN', { maximumFractionDigits: 4 });
+/** Mutual funds are stored as "MF:" plus their AMFI scheme code. */
+export const isFund = (symbol) => symbol.toUpperCase().startsWith('MF:');
 export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;

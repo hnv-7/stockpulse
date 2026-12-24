@@ -1,12 +1,11 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
-import { useSort, SortTh } from '../sort.jsx';
 import SplitReview from './SplitReview.jsx';
 import AddForm from './holdings/AddForm.jsx';
-import HoldingRow from './holdings/HoldingRow.jsx';
-import SellRow from './holdings/SellRow.jsx';
+import HoldingsTable from './holdings/HoldingsTable.jsx';
 import SalesHistory from './holdings/SalesHistory.jsx';
 import { ImportExport, ImportReview } from './holdings/ImportExport.jsx';
+import { isFund, plural } from './holdings/shared.js';
 
 export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
   const [holdings, setHoldings] = useState([]);
@@ -29,9 +28,9 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
 
   const changed = async () => { await load(); onChange(); };
 
-  const sold = async (symbol, qty) => {
+  const sold = async (name, qty) => {
     setSellingId(null);
-    setMessage({ ok: true, text: `Sale recorded: ${qty} ${symbol} sold. The profit is in Sales history below.` });
+    setMessage({ ok: true, text: `Sale recorded: ${qty} ${name} sold. The profit is in Sales history below.` });
     await changed();
   };
 
@@ -71,7 +70,9 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
       }),
     [holdings, rows, several, portfolios], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const { sorted, sort, toggle } = useSort(merged, { key: 'symbol', dir: 'asc' });
+  const stocks = useMemo(() => merged.filter((h) => !isFund(h.symbol)), [merged]);
+  const funds = useMemo(() => merged.filter((h) => isFund(h.symbol)), [merged]);
+  const table = { sellingId, onSelling: setSellingId, onChanged: changed, onSold: sold, portfolios };
   // Stocks the export would send without a purchase date (once each, though one may sit in several portfolios).
   const undated = useMemo(() => [...new Set(holdings.filter((h) => !h.purchase_date).map((h) => h.symbol))].sort(), [holdings]);
 
@@ -81,7 +82,12 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
       <AddForm onAdded={changed} portfolios={portfolios} defaultPortfolio={target} />
       <section className="card">
         <div className="card-head">
-          <h2>Your holdings <span className="muted">({holdings.length} {holdings.length === 1 ? 'stock' : 'stocks'})</span></h2>
+          <h2>
+            Your holdings{' '}
+            <span className="muted">
+              ({plural(stocks.length, 'stock', 'stocks')}{funds.length > 0 && `, ${plural(funds.length, 'mutual fund', 'mutual funds')}`})
+            </span>
+          </h2>
           <ImportExport
             onPreview={(p, into) => { setMessage(null); setPreview({ ...p, into }); }}
             onMessage={setMessage}
@@ -111,35 +117,10 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
         {preview && (
           <ImportReview preview={preview} into={preview.into} intoName={several ? portfolioName.get(preview.into) : null} onDone={imported} onCancel={() => setPreview(null)} />
         )}
-        {holdings.length === 0 ? (
-          <p className="muted">Nothing here yet.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <SortTh label="Stock" k="symbol" textual right={false} sort={sort} toggle={toggle} />
-                  <SortTh label="Qty" k="quantity" sort={sort} toggle={toggle} />
-                  <SortTh label="Invested" k="invested" sort={sort} toggle={toggle} />
-                  <SortTh label="Bought" k="purchase_date" sort={sort} toggle={toggle} />
-                  <SortTh label="Current value" k="value" sort={sort} toggle={toggle} />
-                  <SortTh label="Profit %" k="pnlPct" sort={sort} toggle={toggle} />
-                  <SortTh label="Price" k="price" sort={sort} toggle={toggle} />
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((h) => (
-                  <Fragment key={h.id}>
-                    <HoldingRow h={h} onChanged={changed} selling={sellingId === h.id} onSell={() => setSellingId(sellingId === h.id ? null : h.id)} portfolios={portfolios} />
-                    {sellingId === h.id && <SellRow h={h} onDone={sold} onCancel={() => setSellingId(null)} />}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {holdings.length === 0 && <p className="muted">Nothing here yet.</p>}
       </section>
+      {stocks.length > 0 && <HoldingsTable title="Stocks" rows={stocks} {...table} />}
+      {funds.length > 0 && <HoldingsTable title="Mutual funds" rows={funds} funds {...table} />}
       <SalesHistory sales={sales} onChanged={changed} onMessage={setMessage} />
     </>
   );
