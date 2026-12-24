@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isPastOrToday } from './portfolio-io.js';
+import { MAX_BROKER } from './brokers.js';
 
 /** Request shapes, validated with zod before anything reaches the store. */
 
@@ -23,6 +24,9 @@ export const purchaseDateSchema = z
   .nullable()
   .optional();
 
+// The broker a purchase is with. Left out: not said (an edit keeps what is stored). null or '': none.
+const brokerSchema = z.string().trim().max(MAX_BROKER, `keep the broker's name under ${MAX_BROKER} characters`).nullable().optional();
+
 const portfolioIdSchema = z.number().int().positive().optional();
 
 // On add, quantity or invested may be left out when a purchase date is given: the missing one is worked out from that day's close.
@@ -31,11 +35,12 @@ export const holdingSchema = z.object({
   quantity: positive.optional(),
   invested: positive.optional(),
   purchaseDate: purchaseDateSchema,
+  broker: brokerSchema,
   // Set once the user has agreed to add this purchase to a stock they already hold.
   merge: z.boolean().optional(),
   portfolioId: portfolioIdSchema,
 });
-export const holdingUpdateSchema = z.object({ quantity: positive, invested: positive, purchaseDate: purchaseDateSchema });
+export const holdingUpdateSchema = z.object({ quantity: positive, invested: positive, purchaseDate: purchaseDateSchema, broker: brokerSchema });
 export const moveSchema = z.object({ portfolioId: z.number().int().positive() });
 export const sellSchema = z.object({
   quantity: positive,
@@ -43,6 +48,14 @@ export const sellSchema = z.object({
   // Brokerage, STT and other charges on the sale; reduces the profit.
   charges: z.number().finite().min(0).max(1e12).default(0),
   saleDate: z.string().refine(isPastOrToday, 'sale date must be a valid date, not in the future'),
+  // Needed when the stock is held with more than one broker: only purchases with this one are used.
+  broker: brokerSchema,
+});
+export const lotBrokersSchema = z.object({
+  groups: z
+    .array(z.object({ broker: brokerSchema, lotIds: z.array(z.number().int().positive()).min(1).max(2000) }))
+    .min(1, 'nothing to save')
+    .max(50),
 });
 const dropRuleSchema = z.object({
   kind: z.literal('drop').default('drop'),

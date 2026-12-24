@@ -1,5 +1,6 @@
 import { addDays } from './dates.js';
 import { daysBetween } from './analytics.js';
+import { brokerGroups } from './brokers.js';
 
 /**
  * Indian tax on listed equity shares where STT was paid (sections 111A and 112A), by sale date. Budgets change these:
@@ -84,8 +85,9 @@ export function estimateTax(rows, fy) {
 }
 
 /**
- * Realised capital gains for a financial year, one row per purchase a sale used up (oldest purchases are sold first).
- * lots: [{saleId, symbol, name, saleDate, salePrice, saleQuantity, charges, quantity, cost, purchaseDate}], quantities
+ * Realised capital gains for a financial year, one row per purchase a sale used up (the oldest with the sale's broker
+ * are sold first; that was settled when the sale was recorded).
+ * lots: [{saleId, symbol, name, saleDate, salePrice, saleQuantity, charges, quantity, cost, purchaseDate, broker}], quantities
  * and prices as stored (restated in today's shares after a confirmed split, which leaves rupee amounts unchanged).
  * A sale's charges are shared between its purchases by quantity.
  *
@@ -137,6 +139,7 @@ export function openPositions({ holdings, latestBySymbol, today, withinDays = 60
         symbol: h.symbol,
         name: h.name,
         purchaseDate: l.purchase_date ?? null,
+        broker: l.broker ?? null,
         quantity: l.quantity,
         cost: l.invested,
         value,
@@ -166,10 +169,11 @@ export function openPositions({ holdings, latestBySymbol, today, withinDays = 60
 export const ROUND_TRIP_COST_PCT = 0.2;
 
 /**
- * Ways to lower this financial year's tax at today's prices, for the current year. Purchases are sold oldest first, so
- * every idea follows that order. Only holdings taxed as equity with every purchase dated are considered.
+ * Ways to lower this financial year's tax at today's prices, for the current year. Purchases are sold oldest first within
+ * each broker, so every idea follows that order: a stock held with two brokers is two separate ideas, each naming its
+ * `broker` (`split` is true for those). Only holdings taxed as equity with every purchase dated are considered.
  *
- * losses: stocks where selling everything held books a net loss. That loss comes off gains already booked this year
+ * losses: stocks where selling everything held (with one broker) books a net loss. That loss comes off gains already booked this year
  *   (taxSaved: the estimate now less the estimate with that sale), and what can't be used carries forward.
  * exemption: long-term gains that fit in what is left of this year's long-term exemption. Selling and buying back books
  *   them tax-free and raises your cost, so less is taxed when you finally sell (futureTaxSaved, at today's rate).
@@ -188,11 +192,15 @@ export function harvesting({ realised, lots, fy, today }) {
     if (!bySymbol.has(l.symbol)) bySymbol.set(l.symbol, []);
     bySymbol.get(l.symbol).push(l);
   }
+  const queues = [...bySymbol].flatMap(([symbol, all]) => {
+    const groups = brokerGroups(all);
+    return groups.map((g) => ({ symbol, name: all[0].name, broker: g.broker, split: groups.length > 1, lots: g.lots }));
+  });
   const usable = (ls) => ls.every((l) => l.term === 'short' || l.term === 'long');
 
   const losses = [];
   const losing = [];
-  for (const [symbol, ls] of bySymbol) {
+  for (const { symbol, name, broker, split, lots: ls } of queues) {
     if (!usable(ls)) continue;
     const loss = sum(ls, (l) => l.gain);
     if (loss >= 0) continue;
@@ -200,7 +208,9 @@ export function harvesting({ realised, lots, fy, today }) {
     const after = estimateTax([...counted, ...sold(ls)], fy);
     losses.push({
       symbol,
-      name: ls[0].name,
+      name,
+      broker,
+      split,
       quantity: sum(ls, (l) => l.quantity),
       value: sum(ls, (l) => l.value),
       loss,
@@ -216,18 +226,18 @@ export function harvesting({ realised, lots, fy, today }) {
   // Long-term gains from each stock's oldest purchases, up to the first one that isn't a long-term gain; the stocks
   // with the most gain per rupee sold go first, so the least money changes hands.
   const options = [];
-  for (const [symbol, ls] of bySymbol) {
+  for (const queue of queues) {
     const run = [];
-    for (const l of ls) {
+    for (const l of queue.lots) {
       if (l.term !== 'long' || !(l.gain > 0)) break;
       run.push(l);
     }
-    if (run.length) options.push({ symbol, run, ratio: sum(run, (l) => l.gain) / sum(run, (l) => l.value) });
+    if (run.length) options.push({ ...queue, run, ratio: sum(run, (l) => l.gain) / sum(run, (l) => l.value) });
   }
   options.sort((a, b) => b.ratio - a.ratio);
   let room = base.exemption.left;
   const picks = [];
-  for (const { symbol, run } of options) {
+  for (const { symbol, name, broker, split, run } of options) {
     if (room < 1) break;
     const fund = symbol.startsWith('MF:');
     let quantity = 0;
@@ -244,7 +254,7 @@ export function harvesting({ realised, lots, fy, today }) {
       if (q < l.quantity) break;
     }
     if (quantity > 0) {
-      picks.push({ symbol, name: run[0].name, quantity: Math.round(quantity * 1000) / 1000, gain, value });
+      picks.push({ symbol, name, broker, split, quantity: Math.round(quantity * 1000) / 1000, gain, value });
       room -= gain;
     }
   }

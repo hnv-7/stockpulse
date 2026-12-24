@@ -1,5 +1,6 @@
 import { isPastOrToday, MAX_IMPORT_ROWS } from './portfolio-io.js';
 import { ImportError, readTables } from './import-formats.js';
+import { canonicalBroker, knownBrokers, MAX_BROKER } from './brokers.js';
 
 /**
  * Turns the rows of an uploaded broker statement (Groww, Zerodha, Dhan, Upstox, Angel One, ...)
@@ -25,6 +26,7 @@ const ALIASES = {
   qty: ['totalqty', 'totalquantity', 'quantity', 'qty', 'netqty', 'netquantity', 'holdingqty', 'holdingquantity', 'quantityheld', 'qtyheld', 'shares', 'noofshares'],
   avg: ['averageprice', 'averagebuyprice', 'avgprice', 'avgbuyprice', 'avgcostprice', 'avgcost', 'averagecost', 'averagecostprice', 'buyaverage', 'buyavg', 'avgrate', 'costprice', 'buyprice', 'purchaseprice', 'avgpurchaseprice', 'averagepurchaseprice'],
   invested: ['buyvalue', 'invested', 'investedvalue', 'investedamount', 'totalinvested', 'totalbuyvalue', 'totalcost', 'costvalue', 'purchasevalue', 'investment', 'totalinvestment', 'buyamount'],
+  broker: ['broker', 'brokername', 'demataccount'],
   date: ['purchasedate', 'dateofpurchase', 'buydate', 'boughton', 'acquisitiondate', 'tradedate', 'date'],
 };
 // Zerodha's console statement splits the total across several columns (Long Term is a subset, so it is left out).
@@ -95,7 +97,7 @@ const SUMMARY_ROW = /^(total|grand total|sub ?total|summary|disclaimer|note)\b/i
 
 /**
  * Read holdings rows from the tables of an uploaded file.
- * Returns { rows: [{line, symbolRaw, name, isin, exchange, quantity, invested, purchaseDate, notes}], errors: [{line, name, error}] }.
+ * Returns { rows: [{line, symbolRaw, name, isin, exchange, quantity, invested, purchaseDate, broker, notes}], errors: [{line, name, error}] }.
  */
 export function extractHoldings(tables) {
   const found = findTable(tables);
@@ -144,6 +146,7 @@ export function extractHoldings(tables) {
       quantity,
       invested,
       purchaseDate: d.date,
+      broker: canonicalBroker(text(at(c.broker)).slice(0, MAX_BROKER)),
       notes,
     });
   }
@@ -229,12 +232,13 @@ export async function resolveSymbols(rows, { lookupQuote, search, fundByIsin = n
   return out;
 }
 
-/** Combine rows that resolved to the same symbol (e.g. one stock listed in several lots). */
+/** Combine rows that resolved to the same symbol and broker (e.g. one stock listed in several lots). */
 export function mergeBySymbol(items) {
   const map = new Map();
   for (const it of items) {
-    const prev = map.get(it.symbol);
-    if (!prev) { map.set(it.symbol, { ...it, notes: [...it.notes] }); continue; }
+    const key = `${it.symbol}|${it.broker ?? ''}`;
+    const prev = map.get(key);
+    if (!prev) { map.set(key, { ...it, notes: [...it.notes] }); continue; }
     prev.quantity += it.quantity;
     prev.invested = round2(prev.invested + it.invested);
     if (it.purchaseDate && (!prev.purchaseDate || it.purchaseDate < prev.purchaseDate)) prev.purchaseDate = it.purchaseDate;
@@ -242,6 +246,17 @@ export function mergeBySymbol(items) {
   }
   return [...map.values()];
 }
+
+/** What is held with each broker, purchases with none together: [{broker, quantity, invested}]. */
+const byBroker = (lots) =>
+  [...knownBrokers(lots), null]
+    .map((broker) => ({ broker, lots: lots.filter((l) => (l.broker ?? null) === broker) }))
+    .filter((g) => g.lots.length)
+    .map((g) => ({
+      broker: g.broker,
+      quantity: Math.round(g.lots.reduce((s, l) => s + l.quantity, 0) * 1e4) / 1e4,
+      invested: round2(g.lots.reduce((s, l) => s + l.invested, 0)),
+    }));
 
 /**
  * Read an uploaded statement and describe what importing it would do, without changing anything.
@@ -265,16 +280,18 @@ export async function previewImport({ buf, existing, heldCount = existing.length
   });
 
   const have = new Map(existing.map((h) => [h.symbol, h]));
+  const adding = new Set();
   let count = heldCount;
   const items = [];
   for (const it of mergeBySymbol(matched)) {
     const cur = have.get(it.symbol);
-    if (!cur) {
+    if (!cur && !adding.has(it.symbol)) {
       if (count >= maxHoldings) {
         errors.push({ line: it.line, name: it.symbol, error: `you can track up to ${maxHoldings} stocks` });
         continue;
       }
       count++;
+      adding.add(it.symbol);
     }
     items.push({
       line: it.line,
@@ -283,10 +300,12 @@ export async function previewImport({ buf, existing, heldCount = existing.length
       quantity: it.quantity,
       invested: round2(it.invested),
       purchaseDate: it.purchaseDate,
+      broker: it.broker,
       match: it.match,
       notes: it.notes,
       action: cur ? 'update' : 'add',
-      current: cur ? { quantity: cur.quantity, invested: cur.invested, purchaseDate: cur.purchase_date } : null,
+      // What is held now, per broker: which of it the file replaces depends on the broker the user says it is from.
+      current: cur ? { quantity: cur.quantity, invested: cur.invested, purchaseDate: cur.purchase_date, brokers: byBroker(cur.lots ?? []) } : null,
     });
   }
   errors.sort((a, b) => a.line - b.line);

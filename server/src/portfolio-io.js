@@ -1,4 +1,5 @@
 import { istDate, isRealDate } from './dates.js';
+import { brokerProblem } from './brokers.js';
 
 /** Most data rows accepted from one uploaded file. */
 export const MAX_IMPORT_ROWS = 500;
@@ -59,66 +60,64 @@ export const isPastOrToday = (s) => isRealDate(s) && s <= istDate();
 
 /**
  * Merge validated rows into one of a user's portfolios (their first when portfolioId is null): existing symbols are
- * updated, new ones are added
- * (after checking the symbol exists). Nothing is ever deleted. Per-row failures don't stop the rest.
+ * updated, new ones are added (after checking the symbol exists). A stock can have a row per broker, and a row only
+ * replaces what is held with its own broker (see replacedBy). Nothing else is ever deleted. Per-row failures don't stop
+ * the rest.
  */
 export async function importHoldings({ store, tracker, lookupQuote, maxHoldings, userId, rows, portfolioId = null }) {
   const existing = new Map((await store.listHoldings(userId, portfolioId)).map((h) => [h.symbol, h]));
   const errors = [];
-  const toUpdate = [];
-  const toAdd = [];
-  const seen = new Set();
+  const bySymbol = new Map();
   // The cap counts every portfolio.
   let count = await store.countHoldings(userId);
 
   for (const r of rows) {
-    if (seen.has(r.symbol)) {
-      errors.push({ line: r.line, symbol: r.symbol, error: 'symbol appears more than once in the file' });
-      continue;
-    }
-    seen.add(r.symbol);
-    if (existing.has(r.symbol)) toUpdate.push(r);
-    else if (count >= maxHoldings) {
+    const broker = r.broker ?? null;
+    const others = bySymbol.get(r.symbol);
+    if (others?.some((o) => o.broker === broker)) {
+      errors.push({ line: r.line, symbol: r.symbol, error: `symbol appears more than once in the file${broker ? ` for ${broker}` : ''}` });
+    } else if (others) others.push({ ...r, broker });
+    else if (!existing.has(r.symbol) && count >= maxHoldings) {
       errors.push({ line: r.line, symbol: r.symbol, error: `you can track up to ${maxHoldings} stocks` });
     } else {
-      count++;
-      toAdd.push(r);
+      if (!existing.has(r.symbol)) count++;
+      bySymbol.set(r.symbol, [{ ...r, broker }]);
     }
   }
+  const toUpdate = [...bySymbol].filter(([symbol]) => existing.has(symbol));
+  const toAdd = [...bySymbol].filter(([symbol]) => !existing.has(symbol));
 
   let updated = 0;
-  for (const r of toUpdate) {
-    // A blank date in the file keeps the stored one; it never clears it.
-    const saved = await store.updateHolding(userId, existing.get(r.symbol).id, {
-      quantity: r.quantity,
-      invested: r.invested,
-      purchaseDate: r.purchaseDate ?? undefined,
-    });
-    if (saved) updated++;
-    else errors.push({ line: r.line, symbol: r.symbol, error: 'could not update' });
+  for (const [symbol, group] of toUpdate) {
+    const out = await store.importIntoHolding(
+      userId,
+      existing.get(symbol).id,
+      // A blank date in the file keeps the stored one; it never clears it.
+      group.map((r) => ({ quantity: r.quantity, invested: r.invested, purchaseDate: r.purchaseDate ?? undefined, broker: r.broker })),
+    );
+    if (out.status === 'ok') updated++;
+    else errors.push({ line: group[0].line, symbol, error: brokerProblem(out) ?? 'could not update' });
   }
 
-  const quotes = await Promise.all(toAdd.map((r) => lookupQuote(r.symbol).catch(() => null)));
+  const quotes = await Promise.all(toAdd.map(([symbol]) => lookupQuote(symbol).catch(() => null)));
   const added = [];
   for (let i = 0; i < toAdd.length; i++) {
-    const r = toAdd[i];
+    const [symbol, group] = toAdd[i];
     const quote = quotes[i];
     if (!quote) {
-      errors.push({ line: r.line, symbol: r.symbol, error: 'symbol not found (use NSE/BSE format, e.g. INFY.NS)' });
+      errors.push({ line: group[0].line, symbol, error: 'symbol not found (use NSE/BSE format, e.g. INFY.NS)' });
       continue;
     }
     try {
-      await store.addHolding(userId, {
-        symbol: r.symbol,
-        name: quote.name,
-        quantity: r.quantity,
-        invested: r.invested,
-        purchaseDate: r.purchaseDate ?? null,
-        portfolioId,
-      });
-      added.push({ symbol: r.symbol, price: quote.price });
+      let holding = null;
+      for (const r of group) {
+        const purchase = { quantity: r.quantity, invested: r.invested, purchaseDate: r.purchaseDate ?? null, broker: r.broker };
+        if (holding) await store.addLot(userId, holding.id, purchase);
+        else holding = await store.addHolding(userId, { symbol, name: quote.name, ...purchase, portfolioId });
+      }
+      added.push({ symbol, price: quote.price });
     } catch {
-      errors.push({ line: r.line, symbol: r.symbol, error: 'could not add' });
+      errors.push({ line: group[0].line, symbol, error: 'could not add' });
     }
   }
 

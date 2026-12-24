@@ -1,7 +1,9 @@
 import { istDate, istDayStart, marketStatus } from './dates.js';
 import { BENCHMARK } from './benchmark.js';
 import { resolveSymbols } from './import-mapping.js';
+import { isFund } from './mf.js';
 import { planSync } from './kite-plan.js';
+import { brokerHints, brokerProblem, needsBrokers } from './brokers.js';
 
 const log = (level, msg, extra = {}) => console.log(JSON.stringify({ level, msg, ...extra }));
 
@@ -45,7 +47,7 @@ export function createKiteSync({ store, tracker, config, notifier, lookups, kite
       store.pendingSplits(userId),
     ]);
     const splitPending = new Set(splits.map((s) => s.symbol));
-    return { portfolioId, ...planSync({ snapshot, holdings, sales, saved, offsets, splitPending }) };
+    return { portfolioId, holdings, offsets, ...planSync({ snapshot, holdings, sales, saved, offsets, splitPending }) };
   }
 
   /** The user's Kite row, without a snapshot that is too old. */
@@ -60,6 +62,7 @@ export function createKiteSync({ store, tracker, config, notifier, lookups, kite
 
   /** Why a change wasn't saved, in words. */
   const reason = (out) =>
+    brokerProblem(out) ??
     ({
       done: 'already saved',
       changed: 'your holding changed meanwhile, so check it again',
@@ -170,6 +173,29 @@ export function createKiteSync({ store, tracker, config, notifier, lookups, kite
       const chosen = items.filter((i) => (i.type === 'missing' || i.type === 'extra') && symbols.includes(i.symbol));
       for (const i of chosen) await store.setKiteOffset(userId, portfolioId, i.symbol, i.offset);
       return chosen.length;
+    },
+
+    /**
+     * What the sync says about purchases with no broker, for the user to check: {hints: {lot id: 'kite' | 'elsewhere'},
+     * mixed: {holding id: shares held elsewhere}}. Stocks with a difference still to review have no hints. mixed: see needsBrokers.
+     */
+    async brokerHints(userId, now = Date.now()) {
+      const link = await linkOf(userId, now);
+      if (!link) return { hints: {}, mixed: {} };
+      const answer = (holdings, offsets, args) => ({
+        hints: Object.fromEntries(brokerHints({ holdings, offsets, settled: new Set(), ...args })),
+        mixed: Object.fromEntries(holdings.map((h) => [h.id, offsets.get(h.symbol) ?? 0, h.lots]).filter(([, away, lots]) => needsBrokers(lots, away))),
+      });
+      if (link.snapshot) {
+        const { holdings, offsets, items } = await plan(userId, link);
+        const open = new Set(items.filter((i) => ['missing', 'extra', 'split'].includes(i.type)).map((i) => i.symbol));
+        const checked = holdings.filter((h) => !isFund(h.symbol) && !open.has(h.symbol));
+        const { hints } = answer(checked, offsets, { settled: new Set(checked.map((h) => h.symbol)) });
+        return { ...answer(holdings, offsets), hints };
+      }
+      const portfolioId = link.portfolioId ?? (await store.defaultPortfolioId(userId));
+      const [holdings, offsets] = await Promise.all([store.listHoldings(userId, portfolioId), store.kiteOffsets(userId, portfolioId)]);
+      return answer(holdings, offsets);
     },
 
     /**

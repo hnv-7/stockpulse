@@ -39,12 +39,13 @@ export const holding = (r) =>
     created_at: n(r.created_at),
   };
 
-export const LOT_COLS = `id, holding_id, quantity, invested, to_char(purchase_date, 'YYYY-MM-DD') AS purchase_date, created_at`;
+export const LOT_COLS = `id, holding_id, quantity, invested, to_char(purchase_date, 'YYYY-MM-DD') AS purchase_date, broker, created_at`;
 export const lot = (r) => ({
   id: n(r.id),
   quantity: n(r.quantity),
   invested: n(r.invested),
   purchase_date: r.purchase_date ?? null,
+  broker: r.broker ?? null,
   created_at: n(r.created_at),
 });
 
@@ -60,7 +61,7 @@ export const watch = (r) =>
   };
 
 export const SALE_COLS = `id, portfolio_id, symbol, name, quantity, sale_price, charges, cost_basis,
-  to_char(sale_date, 'YYYY-MM-DD') AS sale_date, created_at, split_factor`;
+  to_char(sale_date, 'YYYY-MM-DD') AS sale_date, broker, created_at, split_factor`;
 export const sale = (r) => {
   const quantity = n(r.quantity);
   const salePrice = n(r.sale_price);
@@ -81,6 +82,7 @@ export const sale = (r) => {
     realised,
     realisedPct: costBasis > 0 ? (realised / costBasis) * 100 : null,
     saleDate: r.sale_date,
+    broker: r.broker ?? null,
     // > 1 when a later split or bonus was confirmed: quantity and price are then in today's shares.
     splitFactor: r.split_factor == null ? 1 : n(r.split_factor),
   };

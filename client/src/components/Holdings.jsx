@@ -4,9 +4,13 @@ import SplitReview from './SplitReview.jsx';
 import KiteSync, { KITE_LOGIN } from './KiteSync.jsx';
 import AddForm from './holdings/AddForm.jsx';
 import HoldingsTable from './holdings/HoldingsTable.jsx';
+import SetBrokers from './holdings/SetBrokers.jsx';
+import ByBroker from './holdings/ByBroker.jsx';
 import SalesHistory from './holdings/SalesHistory.jsx';
 import { ImportExport, ImportReview } from './holdings/ImportExport.jsx';
 import { isFund } from './holdings/shared.js';
+
+const NO_BROKERS = { used: [], common: [], hints: {}, mixed: {} };
 
 /** The My Stocks tab, or with `funds` the My MFs tab: the same page, each about its own kind of holding. */
 export default function Holdings({ funds = false, kite = false, onChange, portfolios = [], scope = 'all' }) {
@@ -17,14 +21,16 @@ export default function Holdings({ funds = false, kite = false, onChange, portfo
   const [sellingId, setSellingId] = useState(null); // holding whose sell form is open
   const [sales, setSales] = useState(null);
   const [splits, setSplits] = useState([]); // splits / bonus issues waiting for the user to confirm
+  const [brokers, setBrokers] = useState(NO_BROKERS); // names to offer, and what the Kite sync says about purchases with none
   const [exported, setExported] = useState(false); // exported while some holdings had no purchase date
 
   const load = async () => {
-    const [h, r, s, sp] = await Promise.all([api.holdings(), api.report('1w'), api.sales(funds ? 'funds' : 'stocks'), api.splits()]);
+    const [h, r, s, sp, b] = await Promise.all([api.holdings(), api.report('1w'), api.sales(funds ? 'funds' : 'stocks'), api.splits(), api.brokers()]);
     setHoldings(h);
     setRows(new Map(r.holdings.map((x) => [x.symbol, x])));
     setSales(s);
     setSplits(sp);
+    setBrokers(b);
   };
   useEffect(() => { load().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -84,7 +90,8 @@ export default function Holdings({ funds = false, kite = false, onChange, portfo
       {/* Funds have no splits or bonus issues. */}
       {!funds && splits.map((r) => <SplitReview key={r.id} r={r} onChanged={changed} onMessage={setMessage} />)}
       {kite && <KiteSync portfolios={portfolios} onChanged={changed} />}
-      <AddForm funds={funds} onAdded={changed} portfolios={portfolios} defaultPortfolio={target} />
+      <SetBrokers holdings={merged} funds={funds} brokers={brokers} onChanged={changed} onMessage={setMessage} />
+      <AddForm funds={funds} onAdded={changed} portfolios={portfolios} defaultPortfolio={target} brokers={brokers} />
       <section className="card">
         <div className="card-head">
           <h2>{funds ? 'Your mutual funds' : 'Your stocks'} <span className="muted">({merged.length})</span></h2>
@@ -117,15 +124,16 @@ export default function Holdings({ funds = false, kite = false, onChange, portfo
           </div>
         )}
         {preview && (
-          <ImportReview preview={preview} into={preview.into} intoName={several ? portfolioName.get(preview.into) : null} onDone={imported} onCancel={() => setPreview(null)} />
+          <ImportReview preview={preview} brokers={brokers} into={preview.into} intoName={several ? portfolioName.get(preview.into) : null} onDone={imported} onCancel={() => setPreview(null)} />
         )}
         {merged.length === 0 ? (
           <p className="muted">Nothing here yet.</p>
         ) : (
-          <HoldingsTable rows={merged} funds={funds} sellingId={sellingId} onSelling={setSellingId} onChanged={changed} onSold={sold} portfolios={portfolios} />
+          <HoldingsTable rows={merged} funds={funds} sellingId={sellingId} onSelling={setSellingId} onChanged={changed} onSold={sold} portfolios={portfolios} brokers={brokers} />
         )}
       </section>
-      <SalesHistory funds={funds} sales={sales} onChanged={changed} onMessage={setMessage} />
+      <ByBroker rows={merged} funds={funds} />
+      <SalesHistory funds={funds} sales={sales} brokers={brokers} onChanged={changed} onMessage={setMessage} />
     </>
   );
 }
