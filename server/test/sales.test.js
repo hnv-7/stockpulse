@@ -257,3 +257,31 @@ test('sales of other users cannot be edited or removed', async () => {
     await t.close();
   }
 });
+
+test('sales can be listed and totalled for stocks or mutual funds alone', async () => {
+  const t = await setup({ prices: { 'AAA.NS': 100, 'MF:122639': 90 } });
+  try {
+    const u = await t.login('a@example.test');
+    const sell = async (symbol, invested, salePrice) => {
+      const h = await u.call('POST', '/api/holdings', { symbol, quantity: 10, invested, purchaseDate: d(-100) });
+      assert.equal(h.status, 201, JSON.stringify(h.body));
+      const r = await u.call('POST', `/api/holdings/${h.body.id}/sell`, { quantity: 5, salePrice, saleDate: d(-1) });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    };
+    await sell('AAA.NS', 1000, 150); // 5 for 750 that cost 500: +250
+    await sell('MF:122639', 1000, 90); // 5 for 450 that cost 500: -50
+
+    const sales = async (q = '') => (await u.call('GET', `/api/sales${q}`)).body;
+    const summary = (s) => [s.items.map((i) => i.symbol).sort(), s.totals.count, s.totals.realised];
+    assert.deepEqual(summary(await sales('?kind=stocks')), [['AAA.NS'], 1, 250]);
+    assert.deepEqual(summary(await sales('?kind=funds')), [['MF:122639'], 1, -50]);
+    assert.deepEqual(summary(await sales()), [['AAA.NS', 'MF:122639'], 2, 200], 'both when left out');
+
+    // Works together with a chosen portfolio.
+    const [p] = (await u.call('GET', '/api/portfolios')).body;
+    assert.deepEqual(summary(await sales(`?kind=funds&portfolio=${p.id}`)), [['MF:122639'], 1, -50]);
+    assert.equal((await u.call('GET', '/api/sales?kind=bonds')).status, 400);
+  } finally {
+    await t.close();
+  }
+});

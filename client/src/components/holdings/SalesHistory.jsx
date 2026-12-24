@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { api } from '../../api.js';
 import { money, price, signedMoney, pct, tone } from '../../format.js';
-import { todayIST, niceDate, shares } from './shared.js';
+import { todayIST, niceDate, shares, isFund, labelOf } from './shared.js';
 
 /** Inline form to correct a recorded sale. The server undoes the old sale and applies the new one in one step. */
 function EditSaleRow({ s, onDone, onCancel }) {
@@ -12,6 +12,7 @@ function EditSaleRow({ s, onDone, onCancel }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const fund = isFund(s.symbol);
   const qty = Number(quantity);
   const sp = Number(salePrice);
   const fee = Number(charges) || 0;
@@ -21,7 +22,7 @@ function EditSaleRow({ s, onDone, onCancel }) {
     setBusy(true);
     try {
       const r = await api.updateSale(s.id, { quantity: qty, salePrice: sp, charges: fee, saleDate });
-      onDone(`Sale of ${s.symbol} updated.${r.reopened ? ' The stock is back in your holdings.' : ''}`);
+      onDone(`Sale of ${labelOf(s)} updated.${r.reopened ? ` The ${fund ? 'fund' : 'stock'} is back in your holdings.` : ''}`);
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -33,14 +34,14 @@ function EditSaleRow({ s, onDone, onCancel }) {
       <td colSpan={8}>
         <div className="sell-panel">
           <div className="sell-head">
-            <strong>Edit sale of {s.symbol}</strong>
+            <strong>Edit sale of {labelOf(s)}</strong>
             <span className="muted small">Saving puts the old sale back first, then records the new figures.</span>
           </div>
           <div className="row">
-            <label className="field">Shares sold
+            <label className="field">{fund ? 'Units' : 'Shares'} sold
               <input type="number" min="0" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus />
             </label>
-            <label className="field">Sale price per share (₹)
+            <label className="field">{fund ? 'NAV at sale' : 'Sale price per share'} (₹)
               <input type="number" min="0" step="any" value={salePrice} onChange={(e) => setSalePrice(e.target.value)} />
             </label>
             <label className="field">Charges (₹)
@@ -61,17 +62,18 @@ function EditSaleRow({ s, onDone, onCancel }) {
   );
 }
 
-/** Everything sold so far, newest first, with the profit or loss booked on each sale. */
-export default function SalesHistory({ sales, onChanged, onMessage }) {
+/** Every stock sold so far (or fund, with `funds`), newest first, with the profit or loss booked on each sale. */
+export default function SalesHistory({ funds = false, sales, onChanged, onMessage }) {
   const [editingId, setEditingId] = useState(null);
   if (!sales || !sales.items.length) return null;
   const { totals } = sales;
+  const unit = funds ? 'units' : 'shares';
 
   const remove = async (s) => {
-    if (!window.confirm(`Remove this sale of ${s.quantity} ${s.symbol}? The shares go back into your holdings.`)) return;
+    if (!window.confirm(`Remove this sale of ${s.quantity} ${labelOf(s)}? The ${unit} go back into your holdings.`)) return;
     try {
       const r = await api.removeSale(s.id);
-      onMessage({ ok: true, text: `Sale removed.${r.reopened ? ` ${s.symbol} is back in your holdings.` : ' The shares are back in your holdings.'}` });
+      onMessage({ ok: true, text: `Sale removed.${r.reopened ? ` ${labelOf(s)} is back in your holdings.` : ` The ${unit} are back in your holdings.`}` });
       await onChanged();
     } catch (e) {
       onMessage({ ok: false, text: e.message });
@@ -90,7 +92,7 @@ export default function SalesHistory({ sales, onChanged, onMessage }) {
         <table>
           <thead>
             <tr>
-              <th>Sold on</th><th>Stock</th><th className="r">Qty</th><th className="r">Sale price</th>
+              <th>Sold on</th><th>{funds ? 'Fund' : 'Stock'}</th><th className="r">{funds ? 'Units' : 'Qty'}</th><th className="r">{funds ? 'Sale NAV' : 'Sale price'}</th>
               <th className="r">Received</th><th className="r">Cost</th><th className="r">Profit booked</th><th />
             </tr>
           </thead>
@@ -99,7 +101,7 @@ export default function SalesHistory({ sales, onChanged, onMessage }) {
               <Fragment key={s.id}>
                 <tr>
                   <td className="nowrap">{niceDate(s.saleDate)}</td>
-                  <td><strong>{s.symbol}</strong><div className="muted small">{s.name}</div></td>
+                  <td><strong>{labelOf(s)}</strong><div className="muted small">{funds ? s.symbol : s.name}</div></td>
                   <td className="r">
                     {s.quantity}
                     {s.splitFactor !== 1 && (
@@ -113,8 +115,8 @@ export default function SalesHistory({ sales, onChanged, onMessage }) {
                   <td className="r">{money(s.costBasis)}</td>
                   <td className={`r ${tone(s.realised)}`}>{signedMoney(s.realised)} <span className="small">({pct(s.realisedPct)})</span></td>
                   <td className="nowrap">
-                    <button aria-label={`Edit sale of ${s.symbol} on ${s.saleDate}`} onClick={() => setEditingId(editingId === s.id ? null : s.id)} aria-expanded={editingId === s.id}>Edit</button>{' '}
-                    <button className="danger" aria-label={`Remove sale of ${s.symbol} on ${s.saleDate}`} onClick={() => remove(s)}>Remove</button>
+                    <button aria-label={`Edit sale of ${labelOf(s)} on ${s.saleDate}`} onClick={() => setEditingId(editingId === s.id ? null : s.id)} aria-expanded={editingId === s.id}>Edit</button>{' '}
+                    <button className="danger" aria-label={`Remove sale of ${labelOf(s)} on ${s.saleDate}`} onClick={() => remove(s)}>Remove</button>
                   </td>
                 </tr>
                 {editingId === s.id && (

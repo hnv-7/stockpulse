@@ -5,9 +5,10 @@ import AddForm from './holdings/AddForm.jsx';
 import HoldingsTable from './holdings/HoldingsTable.jsx';
 import SalesHistory from './holdings/SalesHistory.jsx';
 import { ImportExport, ImportReview } from './holdings/ImportExport.jsx';
-import { isFund, plural } from './holdings/shared.js';
+import { isFund } from './holdings/shared.js';
 
-export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
+/** The My Stocks tab, or with `funds` the My MFs tab: the same page, each about its own kind of holding. */
+export default function Holdings({ funds = false, onChange, portfolios = [], scope = 'all' }) {
   const [holdings, setHoldings] = useState([]);
   const [rows, setRows] = useState(new Map());
   const [preview, setPreview] = useState(null); // an uploaded statement awaiting confirmation
@@ -15,16 +16,16 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
   const [sellingId, setSellingId] = useState(null); // holding whose sell form is open
   const [sales, setSales] = useState(null);
   const [splits, setSplits] = useState([]); // splits / bonus issues waiting for the user to confirm
-  const [exported, setExported] = useState(false); // exported while some stocks had no purchase date
+  const [exported, setExported] = useState(false); // exported while some holdings had no purchase date
 
   const load = async () => {
-    const [h, r, s, sp] = await Promise.all([api.holdings(), api.report('1w'), api.sales(), api.splits()]);
+    const [h, r, s, sp] = await Promise.all([api.holdings(), api.report('1w'), api.sales(funds ? 'funds' : 'stocks'), api.splits()]);
     setHoldings(h);
     setRows(new Map(r.holdings.map((x) => [x.symbol, x])));
     setSales(s);
     setSplits(sp);
   };
-  useEffect(() => { load().catch(() => {}); }, []);
+  useEffect(() => { load().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const changed = async () => { await load(); onChange(); };
 
@@ -51,7 +52,7 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
   // report has one row per stock across portfolios.
   const merged = useMemo(
     () =>
-      holdings.map((h) => {
+      holdings.filter((h) => isFund(h.symbol) === funds).map((h) => {
         const r = rows.get(h.symbol);
         const price = r?.price ?? null;
         const value = price == null ? null : price * h.quantity;
@@ -68,26 +69,23 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
           portfolioName: several ? portfolioName.get(h.portfolioId) : null,
         };
       }),
-    [holdings, rows, several, portfolios], // eslint-disable-line react-hooks/exhaustive-deps
+    [holdings, rows, several, portfolios, funds], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const stocks = useMemo(() => merged.filter((h) => !isFund(h.symbol)), [merged]);
-  const funds = useMemo(() => merged.filter((h) => isFund(h.symbol)), [merged]);
-  const table = { sellingId, onSelling: setSellingId, onChanged: changed, onSold: sold, portfolios };
-  // Stocks the export would send without a purchase date (once each, though one may sit in several portfolios).
-  const undated = useMemo(() => [...new Set(holdings.filter((h) => !h.purchase_date).map((h) => h.symbol))].sort(), [holdings]);
+  // What the export would send without a purchase date (once each, though one may sit in several portfolios). The file
+  // has stocks and funds together, so this looks at both.
+  const undated = useMemo(
+    () => [...new Set(holdings.filter((h) => !h.purchase_date).map((h) => (isFund(h.symbol) ? h.name : h.symbol)))].sort(),
+    [holdings],
+  );
 
   return (
     <>
-      {splits.map((r) => <SplitReview key={r.id} r={r} onChanged={changed} onMessage={setMessage} />)}
-      <AddForm onAdded={changed} portfolios={portfolios} defaultPortfolio={target} />
+      {/* Funds have no splits or bonus issues. */}
+      {!funds && splits.map((r) => <SplitReview key={r.id} r={r} onChanged={changed} onMessage={setMessage} />)}
+      <AddForm funds={funds} onAdded={changed} portfolios={portfolios} defaultPortfolio={target} />
       <section className="card">
         <div className="card-head">
-          <h2>
-            Your holdings{' '}
-            <span className="muted">
-              ({plural(stocks.length, 'stock', 'stocks')}{funds.length > 0 && `, ${plural(funds.length, 'mutual fund', 'mutual funds')}`})
-            </span>
-          </h2>
+          <h2>{funds ? 'Your mutual funds' : 'Your stocks'} <span className="muted">({merged.length})</span></h2>
           <ImportExport
             onPreview={(p, into) => { setMessage(null); setPreview({ ...p, into }); }}
             onMessage={setMessage}
@@ -97,31 +95,34 @@ export default function Holdings({ onChange, portfolios = [], scope = 'all' }) {
           />
         </div>
         <p className="muted">
-          When you buy more of a stock you already hold, add it again with its purchase date: each purchase is kept separately and the totals
-          are worked out for you (the average cost is invested ÷ quantity).
+          When you buy more of a {funds ? 'fund' : 'stock'} you already hold, add it again with its purchase date: each purchase is kept separately and the totals
+          are worked out for you (the average cost is invested ÷ {funds ? 'units' : 'quantity'}).
           To load your portfolio from a broker, use <strong>Import statement</strong> with the holdings file you download from Groww, Zerodha, Dhan, Upstox, Angel One and similar
           (Excel, CSV, JSON or PDF). You can review everything before it is saved. Export CSV gives you a file you can edit and import back,
-          or load into Google Finance and other trackers (they need a purchase date for every stock).
+          or load into Google Finance and other trackers (they need a purchase date for every holding).
+          Both cover your stocks and mutual funds together; {funds ? 'stocks are listed on the My Stocks tab' : 'mutual funds are listed on the My MFs tab'}.
         </p>
         {message && <div className={message.ok ? 'notice' : 'error'} role="status">{message.text}</div>}
         {exported && (
           // Worked out from the live list, so it shrinks as dates are added.
           <div className={undated.length ? 'warn box' : 'notice'} role="status">
             {undated.length
-              ? `${undated.length === 1 ? 'One stock has' : `${undated.length} stocks have`} no purchase date, so the export leaves the date blank ` +
+              ? `${undated.length === 1 ? 'One holding has' : `${undated.length} holdings have`} no purchase date, so the export leaves the date blank ` +
                 `and Google Finance (or another tracker) will ask for it: ${undated.join(', ')}. ` +
-                'Use Add date in the Bought column, then export again.'
-              : 'Every stock now has a purchase date. Export again to get them all in the file.'}
+                'Use Add date in the Bought column (stocks and mutual funds each have their own tab), then export again.'
+              : 'Every holding now has a purchase date. Export again to get them all in the file.'}
           </div>
         )}
         {preview && (
           <ImportReview preview={preview} into={preview.into} intoName={several ? portfolioName.get(preview.into) : null} onDone={imported} onCancel={() => setPreview(null)} />
         )}
-        {holdings.length === 0 && <p className="muted">Nothing here yet.</p>}
+        {merged.length === 0 ? (
+          <p className="muted">Nothing here yet.</p>
+        ) : (
+          <HoldingsTable rows={merged} funds={funds} sellingId={sellingId} onSelling={setSellingId} onChanged={changed} onSold={sold} portfolios={portfolios} />
+        )}
       </section>
-      {stocks.length > 0 && <HoldingsTable title="Stocks" rows={stocks} {...table} />}
-      {funds.length > 0 && <HoldingsTable title="Mutual funds" rows={funds} funds {...table} />}
-      <SalesHistory sales={sales} onChanged={changed} onMessage={setMessage} />
+      <SalesHistory funds={funds} sales={sales} onChanged={changed} onMessage={setMessage} />
     </>
   );
 }

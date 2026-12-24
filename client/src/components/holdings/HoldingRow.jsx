@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { money, price, signedMoney, pct, tone, timeAgo } from '../../format.js';
-import { todayIST, niceDate, isFund } from './shared.js';
+import { todayIST, niceDate, isFund, labelOf } from './shared.js';
 
 /** Shown instead of a purchase date when there is none: exports leave it blank and trackers like Google Finance ask for it. */
 function AddDate({ symbol, onClick, label = 'Add date' }) {
@@ -36,7 +36,7 @@ function LotRow({ h, lot, onChanged }) {
     }
   };
   const remove = async () => {
-    if (!window.confirm(`Remove this purchase of ${h.symbol}? Your totals will be recalculated.`)) return;
+    if (!window.confirm(`Remove this purchase of ${labelOf(h)}? Your totals will be recalculated.`)) return;
     try {
       await api.removeLot(h.id, lot.id);
       onChanged();
@@ -63,7 +63,7 @@ function LotRow({ h, lot, onChanged }) {
           <td className="r">{lot.quantity}</td>
           <td className="r">{money(lot.invested)}</td>
           <td className="r nowrap">
-            {lot.purchase_date ? niceDate(lot.purchase_date) : <AddDate symbol={h.symbol} onClick={() => setEditing(true)} />}
+            {lot.purchase_date ? niceDate(lot.purchase_date) : <AddDate symbol={labelOf(h)} onClick={() => setEditing(true)} />}
           </td>
           <td colSpan={3} className="r">{error && <span className="neg small">{error}</span>}</td>
         </>
@@ -105,7 +105,7 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
   };
   const move = async (portfolioId) => {
     const to = portfolios.find((p) => p.id === portfolioId)?.name;
-    if (!window.confirm(`Move ${h.symbol} to ${to}? If ${to} already holds it, these purchases are added to that holding.`)) return;
+    if (!window.confirm(`Move ${labelOf(h)} to ${to}? If ${to} already holds it, these purchases are added to that holding.`)) return;
     try {
       await api.moveHolding(h.id, portfolioId);
       onChanged();
@@ -114,7 +114,7 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
     }
   };
   const remove = async () => {
-    if (!window.confirm(`Remove ${h.symbol} and its history/alerts?`)) return;
+    if (!window.confirm(`Remove ${labelOf(h)} and its history/alerts?`)) return;
     await api.removeHolding(h.id);
     onChanged();
   };
@@ -146,7 +146,7 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
           <td className="r nowrap">
             {h.purchase_date ? niceDate(h.purchase_date) : (
               // Bought on several occasions: each purchase has its own date, so open the list rather than one editor.
-              <AddDate symbol={h.symbol} label={multi ? 'Add dates' : 'Add date'} onClick={() => (multi ? setOpen(true) : setEditing(true))} />
+              <AddDate symbol={labelOf(h)} label={multi ? 'Add dates' : 'Add date'} onClick={() => (multi ? setOpen(true) : setEditing(true))} />
             )}
             {multi && h.purchase_date && <div className="muted small">earliest of {h.lots.length} purchases</div>}
           </td>
@@ -159,14 +159,14 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
         </>
       )}
       <td className="r nowrap">
-        <button onClick={onSell} aria-expanded={selling} aria-label={`Sell ${h.symbol}`}>Sell</button>{' '}
+        <button onClick={onSell} aria-expanded={selling} aria-label={`Sell ${labelOf(h)}`}>Sell</button>{' '}
         {multi
           ? <button onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Hide' : 'Purchases'} ({h.lots.length})</button>
-          : !editing && <button aria-label={`Edit ${h.symbol}`} onClick={() => setEditing(true)}>Edit</button>}{' '}
-        <button className="danger" aria-label={`Remove ${h.symbol}`} onClick={remove}>Remove</button>
+          : !editing && <button aria-label={`Edit ${labelOf(h)}`} onClick={() => setEditing(true)}>Edit</button>}{' '}
+        <button className="danger" aria-label={`Remove ${labelOf(h)}`} onClick={remove}>Remove</button>
         {portfolios.length > 1 && (
           <div className="move">
-            <select value="" onChange={(e) => move(Number(e.target.value))} aria-label={`Move ${h.symbol} to another portfolio`}>
+            <select value="" onChange={(e) => move(Number(e.target.value))} aria-label={`Move ${labelOf(h)} to another portfolio`}>
               <option value="" disabled>Move to…</option>
               {portfolios.filter((p) => p.id !== h.portfolioId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>

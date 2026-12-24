@@ -179,6 +179,8 @@ export function holdingQueries(db, { one, many }) {
   /** "AND portfolio_id = $k" when a portfolio is chosen, else nothing (every portfolio). */
   const inPortfolio = (portfolioId, k, col = 'portfolio_id') => (portfolioId == null ? '' : ` AND ${col} = $${k}`);
   const withPortfolio = (params, portfolioId) => (portfolioId == null ? params : [...params, portfolioId]);
+  /** Only funds ("MF:<code>") or only stocks, else nothing (both). Fixed text, so it needs no parameter. */
+  const ofKind = (kind) => ({ funds: " AND symbol LIKE 'MF:%'", stocks: " AND symbol NOT LIKE 'MF:%'" })[kind] ?? '';
 
   return {
     // ---------- portfolios ----------
@@ -405,10 +407,11 @@ export function holdingQueries(db, { one, many }) {
         throw e;
       }
     },
-    async listSales(userId, limit = 200, portfolioId = null) {
+    /** Newest first. `kind` ('stocks' or 'funds') keeps to one of the two; ETFs count as stocks. */
+    async listSales(userId, limit = 200, portfolioId = null, kind = null) {
       return (
         await many(
-          `SELECT ${SALE_COLS} FROM sales WHERE user_id = $1${inPortfolio(portfolioId, 3)} ORDER BY sale_date DESC, id DESC LIMIT $2`,
+          `SELECT ${SALE_COLS} FROM sales WHERE user_id = $1${inPortfolio(portfolioId, 3)}${ofKind(kind)} ORDER BY sale_date DESC, id DESC LIMIT $2`,
           withPortfolio([userId, limit], portfolioId),
         )
       ).map(sale);
@@ -464,14 +467,14 @@ export function holdingQueries(db, { one, many }) {
         purchaseDate: r.purchase_date ?? null,
       }));
     },
-    /** Totals over every sale the user has made (in one portfolio, or all). */
-    async salesTotals(userId, portfolioId = null) {
+    /** Totals over every sale the user has made (in one portfolio, or all; of stocks, funds, or both). */
+    async salesTotals(userId, portfolioId = null, kind = null) {
       const r = await one(
         `SELECT COUNT(*) AS c,
                 COALESCE(SUM(quantity * sale_price), 0) AS proceeds,
                 COALESCE(SUM(charges), 0) AS charges,
                 COALESCE(SUM(cost_basis), 0) AS cost_basis
-         FROM sales WHERE user_id = $1${inPortfolio(portfolioId, 2)}`,
+         FROM sales WHERE user_id = $1${inPortfolio(portfolioId, 2)}${ofKind(kind)}`,
         withPortfolio([userId], portfolioId),
       );
       const proceeds = round(n(r.proceeds), 2);

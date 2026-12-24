@@ -59,5 +59,5 @@ export function splitMessage({ symbol, exDate, reported, priceRatio }) {
   if (s.mismatch) {
     text += ` Yahoo reports ${describeRatio(reported)}, but the price moved by about ${priceRatio.toFixed(1)}x, so check the ratio with your broker.`;
   }
-  return `${text} Your shares haven't been changed yet: confirm it on the Holdings tab.`;
+  return `${text} Your shares haven't been changed yet: confirm it on the My Stocks tab.`;
 }

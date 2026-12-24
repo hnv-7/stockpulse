@@ -7,7 +7,7 @@ const MAX_UPLOAD = 2 * 1024 * 1024; // keep in step with the server limit
 
 /**
  * Export button plus a file picker. Reading the file is the server's job; this only uploads it for a preview.
- * onExport runs as the download starts (the caller warns about stocks the file has no purchase date for).
+ * onExport runs as the download starts (the caller warns about holdings the file has no purchase date for).
  */
 export function ImportExport({ onPreview, onMessage, onExport, portfolios = [], defaultPortfolio = null }) {
   const fileRef = useRef();
@@ -84,8 +84,8 @@ export function ImportReview({ preview, into = null, intoName = null, onDone, on
         Review import <span className="muted">({FORMAT_LABEL[preview.format] ?? preview.format} file{intoName ? `, into ${intoName}` : ''})</span>
       </h3>
       <p className="muted small">
-        Nothing has been saved yet. Matching stocks are updated with the figures from the file, new ones are added, and nothing is removed.
-        Check any stock matched by company name.
+        Nothing has been saved yet. Matching holdings are updated with the figures from the file, new ones are added, and nothing is removed.
+        Check anything matched by name.
       </p>
       {preview.items.length > 0 && (
         <div className="table-wrap">
@@ -93,7 +93,7 @@ export function ImportReview({ preview, into = null, intoName = null, onDone, on
             <thead>
               <tr>
                 <th><span className="sr-only">Include</span></th>
-                <th>Stock</th>
+                <th>Holding</th>
                 <th className="r">Qty</th>
                 <th className="r">Invested</th>
                 <th className="r">Bought</th>
@@ -134,7 +134,7 @@ export function ImportReview({ preview, into = null, intoName = null, onDone, on
       {error && <div className="error" role="alert">{error}</div>}
       <div className="actions">
         <button className="primary" onClick={confirm} disabled={busy || chosen.length === 0}>
-          {busy ? 'Importing…' : `Import ${chosen.length} stock${chosen.length === 1 ? '' : 's'}`}
+          {busy ? 'Importing…' : `Import ${chosen.length} holding${chosen.length === 1 ? '' : 's'}`}
         </button>
         <button onClick={onCancel} disabled={busy}>Cancel</button>
       </div>

@@ -18,6 +18,7 @@ const TABS = [
   ['dashboard', 'Dashboard'],
   ['markets', 'Markets'],
   ['holdings', 'My Stocks'],
+  ['funds', 'My MFs'],
   ['watchlist', 'Watchlist'],
   ['gains', 'Capital gains'],
   ['alerts', 'Alerts'],
@@ -176,10 +177,11 @@ function Portfolio({ me, setMe, onSignedOut }) {
       {/* Keyed by portfolio, so switching it reloads every view. */}
       <main id="main" tabIndex={-1} key={scope}>
         {tab === 'dashboard' && (
-          <Dashboard report={report} period={period} setPeriod={setPeriod} goToStocks={() => setTab('holdings')} />
+          <Dashboard report={report} period={period} setPeriod={setPeriod} goToStocks={() => setTab('holdings')} goToFunds={() => setTab('funds')} />
         )}
         {tab === 'markets' && <Markets />}
         {tab === 'holdings' && <Holdings onChange={changed} portfolios={portfolios} scope={scope} />}
+        {tab === 'funds' && <Holdings funds onChange={changed} portfolios={portfolios} scope={scope} />}
         {tab === 'watchlist' && <Watchlist onChange={load} />}
         {tab === 'gains' && <CapitalGains />}
         {tab === 'alerts' && <Alerts onRead={load} />}

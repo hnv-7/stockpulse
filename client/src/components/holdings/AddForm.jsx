@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { api } from '../../api.js';
 import { money, price } from '../../format.js';
 import SymbolSearch from '../SymbolSearch.jsx';
-import { todayIST, niceDate, isFund as isFundSymbol } from './shared.js';
+import { todayIST, niceDate, isFund } from './shared.js';
 
-export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = null }) {
+/** Adds a purchase of a stock, or of a mutual fund (`funds`), which is bought in units at the day's NAV. */
+export default function AddForm({ funds = false, onAdded, portfolios = [], defaultPortfolio = null }) {
   const [portfolioId, setPortfolioId] = useState(defaultPortfolio);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState(null);
@@ -13,18 +14,22 @@ export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = n
   const [purchaseDate, setPurchaseDate] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [duplicate, setDuplicate] = useState(null); // symbol already held, awaiting the user's OK to add to it
+  const [duplicate, setDuplicate] = useState(null); // what is already held, awaiting the user's OK to add to it
   const [busy, setBusy] = useState(false);
 
-  // Mutual funds are bought in units, at the day's NAV.
-  const isFund = isFundSymbol(picked?.symbol ?? query);
-  const unit = isFund ? 'units' : 'shares';
+  const unit = funds ? 'units' : 'shares';
 
   const submit = async (e, merge = false) => {
     e?.preventDefault();
     setError('');
     setNotice('');
     const symbol = picked?.symbol ?? query.trim().toUpperCase();
+    // Typed rather than picked: it would be saved, but on the other tab.
+    if (isFund(symbol) !== funds) {
+      setError(funds ? 'Pick the fund from the list that appears as you type its name.' : 'That is a mutual fund. Add it on the My MFs tab.');
+      return;
+    }
+    const label = funds ? picked?.name ?? symbol : symbol; // a fund's symbol is only a code
     setBusy(true);
     try {
       const added = await api.addHolding({
@@ -36,11 +41,11 @@ export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = n
         ...(portfolioId ? { portfolioId: Number(portfolioId) } : {}),
       });
       if (added.merged) {
-        setNotice(`${symbol} updated: you now hold ${added.quantity} ${unit} for ${money(added.invested)} in total.`);
+        setNotice(`${label} updated: you now hold ${added.quantity} ${unit} for ${money(added.invested)} in total.`);
       } else if (added.priceOn) {
         const { date, close } = added.priceOn;
         setNotice(
-          `Added ${added.quantity} ${unit} for ${money(added.invested)}, using the ${isFund ? 'NAV' : 'closing price'} of ${price(close)} on ${niceDate(date)}` +
+          `Added ${added.quantity} ${unit} for ${money(added.invested)}, using the ${funds ? 'NAV' : 'closing price'} of ${price(close)} on ${niceDate(date)}` +
           `${date !== purchaseDate ? ` (the last trading day on or before ${niceDate(purchaseDate)})` : ''}.`,
         );
       }
@@ -48,7 +53,7 @@ export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = n
       setQuery(''); setPicked(null); setQuantity(''); setInvested(''); setPurchaseDate('');
       onAdded();
     } catch (err) {
-      if (err.status === 409) setDuplicate(symbol);
+      if (err.status === 409) setDuplicate(label);
       else setError(err.message);
     } finally {
       setBusy(false);
@@ -57,10 +62,12 @@ export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = n
 
   return (
     <form className="card form" onSubmit={submit}>
-      <h2>Add a stock or fund</h2>
+      <h2>{funds ? 'Add a mutual fund' : 'Add a stock or ETF'}</h2>
       <SymbolSearch
-        id="add-stock"
-        label="Company, fund or symbol"
+        id={funds ? 'add-fund' : 'add-stock'}
+        only={funds ? 'funds' : 'stocks'}
+        label={funds ? 'Fund name' : 'Company, ETF or symbol'}
+        placeholder={funds ? 'e.g. Parag Parikh Flexi Cap' : 'e.g. Infosys, INFY.NS or NIFTYBEES'}
         query={query}
         setQuery={setQuery}
         picked={picked}
@@ -81,7 +88,7 @@ export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = n
           <input type="date" max={todayIST()} value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
         </label>
         <label>
-          Quantity ({unit})
+          {funds ? 'Units' : 'Quantity (shares)'}
           <input type="number" min="0" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} required={!purchaseDate || !invested} />
         </label>
         <label>
@@ -91,8 +98,8 @@ export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = n
       </div>
       {purchaseDate && (
         <p className="muted small">
-          With a purchase date you can fill in just one of quantity or amount. The other is worked out from that day's
-          {isFund ? ' NAV' : ' closing price on Yahoo Finance'} (the previous trading day if the market was closed).
+          With a purchase date you can fill in just one of {funds ? 'units' : 'quantity'} or amount. The other is worked out from that day's
+          {funds ? ' NAV' : ' closing price on Yahoo Finance'} (the previous trading day if the market was closed).
         </p>
       )}
       {notice && <div className="notice" role="status">{notice}</div>}
