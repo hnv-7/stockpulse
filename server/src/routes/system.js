@@ -4,7 +4,7 @@ import { safeEqual, sha256 } from '../auth.js';
  * Scheduled jobs (called by Vercel Cron with a shared secret; see the crons in vercel.json) and the Telegram webhook.
  * Both are reached without a user session.
  */
-export function systemRoutes(api, { store, tracker, config, notifier, limiter, digest }) {
+export function systemRoutes(api, { store, tracker, config, notifier, limiter, digest, kiteSync }) {
   const cronOnly = (req, res, next) => {
     if (!config.cronSecret) return res.status(503).json({ error: 'scheduler is not configured' });
     const header = req.headers.authorization || '';
@@ -15,6 +15,7 @@ export function systemRoutes(api, { store, tracker, config, notifier, limiter, d
   api.all('/cron/poll', cronOnly, async (_req, res) => res.json(await tracker.pollOnce()));
   api.all('/cron/history', cronOnly, async (_req, res) => res.json(await tracker.refreshHistory()));
   api.all('/cron/digest', cronOnly, async (_req, res) => res.json(await digest.sendAll()));
+  api.all('/cron/kite-reminder', cronOnly, async (_req, res) => res.json(await kiteSync.remindAll()));
 
   // "/start <code>" from the link in the Account tab connects the chat; "/stop" disconnects it. Always answers 200,
   // since Telegram keeps retrying anything else.

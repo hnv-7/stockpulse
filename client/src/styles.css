@@ -298,6 +298,28 @@ tr.sell-row > td { padding: 0; }
 .div-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .div-list li:last-child { border-bottom: 0; }
 
+/* Kite sync */
+.kite { display: flex; flex-direction: column; gap: 10px; }
+.kite p, .kite h3 { margin: 0; }
+.kite h3 { margin-top: 6px; }
+.kite tbody tr { cursor: default; }
+.kite th:first-child, .kite td:first-child { width: 28px; }
+.kite td input[type='number'] { width: 7.5em; text-align: right; }
+.kite summary { cursor: pointer; color: var(--muted); }
+.kite details p { margin: 8px 0; }
+.kite-link { margin-left: auto; }
+.error + .kite, .notice + .kite { margin-top: 10px; }
+@media (max-width: 700px) {
+  .kite thead { display: none; }
+  .kite table, .kite tbody { display: block; }
+  .kite tbody tr { display: grid; grid-template-columns: 28px 1fr; padding: 10px 0; border-top: 1px solid var(--line); }
+  .kite td { border-top: 0; padding: 3px 0; }
+  .kite td:first-child { width: auto; }
+  .kite td:nth-child(n + 3) { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 8px; }
+  .kite td[data-label]::before { content: attr(data-label); margin-right: auto; color: var(--muted); font-size: 12px; }
+  .kite td:nth-child(n + 3) > div { flex-basis: 100%; }
+}
+
 /* Account: Telegram */
 .telegram { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .telegram h3 { margin: 0; }

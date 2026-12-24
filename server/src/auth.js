@@ -15,7 +15,7 @@ export function safeEqual(a, b) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-function parseCookies(header = '') {
+export function parseCookies(header = '') {
   const out = {};
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
@@ -27,7 +27,7 @@ function parseCookies(header = '') {
 }
 
 /** Cookie attributes shared by every cookie we set: HttpOnly + SameSite=Lax (+ Secure over HTTPS). */
-function cookie(name, value, { secure, maxAgeSec }) {
+export function cookie(name, value, { secure, maxAgeSec }) {
   return [
     `${name}=${encodeURIComponent(value)}`,
     'Path=/',
@@ -39,7 +39,7 @@ function cookie(name, value, { secure, maxAgeSec }) {
     .filter(Boolean)
     .join('; ');
 }
-const clearCookie = (name, secure) => cookie(name, '', { secure, maxAgeSec: 0 });
+export const clearCookie = (name, secure) => cookie(name, '', { secure, maxAgeSec: 0 });
 
 const idTokenSchema = z.object({
   sub: z.string().min(1).max(255),

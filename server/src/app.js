@@ -7,12 +7,15 @@ import { createMarkets } from './markets.js';
 import { HttpError, createLimiter } from './http.js';
 import { createPortfolioData } from './portfolio-data.js';
 import { createDigest } from './digest.js';
+import { createKite } from './kite.js';
+import { createKiteSync } from './kite-sync.js';
 import { systemRoutes } from './routes/system.js';
 import { accountRoutes, publicUser } from './routes/account.js';
 import { holdingRoutes } from './routes/holdings.js';
 import { watchlistRoutes } from './routes/watchlist.js';
 import { reportRoutes } from './routes/reports.js';
 import { alertRoutes } from './routes/alerts.js';
+import { kiteLoginRoutes, kiteRoutes } from './routes/kite.js';
 
 /**
  * The Express app: security headers, body limits, rate limits, sessions, and the API routes (one module per area in
@@ -32,7 +35,9 @@ export function createApp({ store, tracker, auth, config, notifier, deps = {} })
   const limiter = createLimiter(store);
   const data = createPortfolioData({ store, tracker });
   const digest = createDigest({ store, tracker, notifier, data, lookups });
-  const ctx = { store, tracker, auth, config, notifier, lookups, markets, limiter, data, digest };
+  const kite = createKite(config, { fetch: deps.kiteFetch });
+  const kiteSync = createKiteSync({ store, tracker, config, notifier, lookups, kite });
+  const ctx = { store, tracker, auth, config, notifier, lookups, markets, limiter, data, digest, kite, kiteSync };
 
   const app = express();
   app.disable('x-powered-by');
@@ -46,9 +51,9 @@ export function createApp({ store, tracker, auth, config, notifier, deps = {} })
       },
     }),
   );
-  // Small JSON bodies everywhere, except the import confirm route which carries up to a few hundred rows.
+  // Small JSON bodies everywhere, except the import confirm and Kite save routes, which carry a row per holding.
   const smallJson = express.json({ limit: '10kb' });
-  app.use((req, res, next) => (req.path.startsWith('/api/holdings/import') ? next() : smallJson(req, res, next)));
+  app.use((req, res, next) => (/^\/api\/(holdings\/import|kite\/apply)/.test(req.path) ? next() : smallJson(req, res, next)));
 
   const api = express.Router();
   api.use(limiter('api', 15 * 60_000, 600));
@@ -75,8 +80,11 @@ export function createApp({ store, tracker, auth, config, notifier, deps = {} })
       telegramAvailable: config.telegram.enabled,
     };
     if (!req.session) return res.json({ user: null, ...base });
-    res.json({ user: publicUser(req.session.user), csrfToken: req.session.csrfToken, ...base });
+    res.json({ user: publicUser(req.session.user), csrfToken: req.session.csrfToken, ...base, kiteAvailable: kite.allows(req.session.user) });
   });
+
+  // Opened by the browser on the way to Kite and back, so they redirect instead of answering 401.
+  kiteLoginRoutes(api, ctx);
 
   // Everything below needs a signed-in user, and every state-changing call needs the CSRF token.
   api.use(auth.requireAuth, auth.requireCsrf);
@@ -85,6 +93,7 @@ export function createApp({ store, tracker, auth, config, notifier, deps = {} })
   watchlistRoutes(api, ctx);
   reportRoutes(api, ctx);
   alertRoutes(api, ctx);
+  kiteRoutes(api, ctx);
 
   app.use('/api', api);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not found' }));

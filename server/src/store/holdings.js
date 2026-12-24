@@ -46,6 +46,28 @@ export function holdingQueries(db, { one, many }) {
     return true;
   }
 
+  /** Add a purchase to a holding, inside a transaction `t`. */
+  async function addLotInTx(t, userId, holdingId, { quantity, invested, purchaseDate = null }) {
+    await t.query(
+      `INSERT INTO holding_lots (holding_id, user_id, quantity, invested, purchase_date, created_at)
+       VALUES ($1,$2,$3,$4,$5::date,$6)`,
+      [holdingId, userId, quantity, invested, purchaseDate, Date.now()],
+    );
+    await resync(t.query, holdingId);
+  }
+  /** Create a holding with its first purchase, inside a transaction `t`. Returns its id. */
+  async function addHoldingInTx(t, userId, portfolioId, { symbol, name, quantity, invested, purchaseDate = null }) {
+    const h = (
+      await t.query(
+        `INSERT INTO holdings (user_id, portfolio_id, symbol, name, quantity, invested, purchase_date, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8) RETURNING id`,
+        [userId, portfolioId, symbol, name, quantity, invested, purchaseDate, Date.now()],
+      )
+    ).rows[0];
+    await addLotInTx(t, userId, h.id, { quantity, invested, purchaseDate });
+    return n(h.id);
+  }
+
   /** Sell inside a transaction `t`. See sellShares. */
   async function sellInTx(t, userId, holdingId, { quantity, salePrice, charges = 0, saleDate }) {
     const h = (await t.query('SELECT symbol, name, portfolio_id FROM holdings WHERE id = $1 AND user_id = $2', [holdingId, userId])).rows[0];
@@ -256,19 +278,8 @@ export function holdingQueries(db, { one, many }) {
     async addHolding(userId, { symbol, name, quantity, invested, purchaseDate = null, portfolioId = null }) {
       return db.tx(async (t) => {
         const pid = portfolioId ?? (await defaultPortfolio(t.query, userId));
-        const h = (
-          await t.query(
-            `INSERT INTO holdings (user_id, portfolio_id, symbol, name, quantity, invested, purchase_date, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8) RETURNING id`,
-            [userId, pid, symbol, name, quantity, invested, purchaseDate, Date.now()],
-          )
-        ).rows[0];
-        await t.query(
-          `INSERT INTO holding_lots (holding_id, user_id, quantity, invested, purchase_date, created_at)
-           VALUES ($1,$2,$3,$4,$5::date,$6)`,
-          [h.id, userId, quantity, invested, purchaseDate, Date.now()],
-        );
-        return loadHolding(t.query, userId, h.id);
+        const id = await addHoldingInTx(t, userId, pid, { symbol, name, quantity, invested, purchaseDate });
+        return loadHolding(t.query, userId, id);
       });
     },
     /**
@@ -322,12 +333,7 @@ export function holdingQueries(db, { one, many }) {
     async addLot(userId, holdingId, { quantity, invested, purchaseDate = null }) {
       return db.tx(async (t) => {
         if (!(await t.query('SELECT 1 FROM holdings WHERE id = $1 AND user_id = $2', [holdingId, userId])).rows.length) return null;
-        await t.query(
-          `INSERT INTO holding_lots (holding_id, user_id, quantity, invested, purchase_date, created_at)
-           VALUES ($1,$2,$3,$4,$5::date,$6)`,
-          [holdingId, userId, quantity, invested, purchaseDate, Date.now()],
-        );
-        await resync(t.query, holdingId);
+        await addLotInTx(t, userId, holdingId, { quantity, invested, purchaseDate });
         return loadHolding(t.query, userId, holdingId);
       });
     },
@@ -365,6 +371,58 @@ export function holdingQueries(db, { one, many }) {
     /** Distinct symbols anyone holds or watches: the set the poller needs to fetch. */
     async allSymbols() {
       return (await many('SELECT symbol FROM holdings UNION SELECT symbol FROM watchlist ORDER BY symbol')).map((r) => r.symbol);
+    },
+
+    // ---------- Kite sync ----------
+    /**
+     * Save one purchase or sale found by a Kite sync, in one transaction that holds the user's kite_links row, so two
+     * saves at once can't both go through. `op` is {type: 'buy', symbol, name, quantity, invested, date} or
+     * {type: 'sell', symbol, quantity, price, charges, date}, and either way
+     *   tradeKeys: the Kite trades it is made of; if any was saved before, nothing changes;
+     *   expectHeld: the shares the user was shown as held; if that has changed since, nothing changes.
+     * Returns {status: 'ok', isNew} (isNew: the stock wasn't held before), or {status} saying why not: 'done', 'changed',
+     * 'cap', or one of sellShares' reasons.
+     */
+    async saveKiteChange(userId, portfolioId, op, { maxHoldings }) {
+      try {
+        return await db.tx(async (t) => {
+          await t.query('SELECT 1 FROM kite_links WHERE user_id = $1 FOR UPDATE', [userId]);
+          const keys = op.tradeKeys ?? [];
+          if (keys.length) {
+            const saved = await t.query(
+              `INSERT INTO kite_trades (user_id, trade_key, saved_at) SELECT $1, k, $3 FROM unnest($2::text[]) AS k
+               ON CONFLICT (user_id, trade_key) DO NOTHING`,
+              [userId, keys, Date.now()],
+            );
+            if (saved.rowCount !== keys.length) throw new Rejected({ status: 'done' });
+          }
+          const h = (
+            await t.query('SELECT id, quantity FROM holdings WHERE user_id = $1 AND portfolio_id = $2 AND symbol = $3', [
+              userId, portfolioId, op.symbol,
+            ])
+          ).rows[0];
+          if (op.expectHeld != null && Math.abs((h ? n(h.quantity) : 0) - op.expectHeld) > 0.0001) throw new Rejected({ status: 'changed' });
+          if (op.type === 'sell') {
+            if (!h) throw new Rejected({ status: 'missing' });
+            const out = await sellInTx(t, userId, n(h.id), {
+              quantity: op.quantity, salePrice: op.price, charges: op.charges ?? 0, saleDate: op.date,
+            });
+            if (out.status !== 'ok') throw new Rejected(out);
+            return { status: 'ok', isNew: false };
+          }
+          const purchase = { quantity: op.quantity, invested: op.invested, purchaseDate: op.date };
+          if (h) await addLotInTx(t, userId, n(h.id), purchase);
+          else {
+            const held = n((await t.query('SELECT COUNT(*) AS c FROM holdings WHERE user_id = $1', [userId])).rows[0].c);
+            if (held >= maxHoldings) throw new Rejected({ status: 'cap' });
+            await addHoldingInTx(t, userId, portfolioId, { symbol: op.symbol, name: op.name, ...purchase });
+          }
+          return { status: 'ok', isNew: !h };
+        });
+      } catch (e) {
+        if (e instanceof Rejected) return e.result;
+        throw e;
+      }
     },
 
     // ---------- sales ----------

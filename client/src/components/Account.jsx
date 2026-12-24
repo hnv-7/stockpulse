@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { applyTheme, readPref, writePref, THEMES } from '../prefs.js';
+import { KiteSettings } from './KiteSync.jsx';
 
 const THEME_LABEL = { system: 'Same as device', light: 'Light', dark: 'Dark' };
 
@@ -241,6 +242,7 @@ export default function Account({ me, onUserChange, onSignedOut, portfolios = []
       )}
 
       {me.telegramAvailable && <TelegramAlerts me={me} onUserChange={onUserChange} />}
+      {me.kiteAvailable && <KiteSettings telegramAvailable={me.telegramAvailable} telegramConnected={me.user.telegramConnected} />}
 
       <div className="telegram">
         <h3>Weekly summary</h3>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import SplitReview from './SplitReview.jsx';
+import KiteSync, { KITE_LOGIN } from './KiteSync.jsx';
 import AddForm from './holdings/AddForm.jsx';
 import HoldingsTable from './holdings/HoldingsTable.jsx';
 import SalesHistory from './holdings/SalesHistory.jsx';
@@ -8,7 +9,7 @@ import { ImportExport, ImportReview } from './holdings/ImportExport.jsx';
 import { isFund } from './holdings/shared.js';
 
 /** The My Stocks tab, or with `funds` the My MFs tab: the same page, each about its own kind of holding. */
-export default function Holdings({ funds = false, onChange, portfolios = [], scope = 'all' }) {
+export default function Holdings({ funds = false, kite = false, onChange, portfolios = [], scope = 'all' }) {
   const [holdings, setHoldings] = useState([]);
   const [rows, setRows] = useState(new Map());
   const [preview, setPreview] = useState(null); // an uploaded statement awaiting confirmation
@@ -82,10 +83,12 @@ export default function Holdings({ funds = false, onChange, portfolios = [], sco
     <>
       {/* Funds have no splits or bonus issues. */}
       {!funds && splits.map((r) => <SplitReview key={r.id} r={r} onChanged={changed} onMessage={setMessage} />)}
+      {kite && <KiteSync portfolios={portfolios} onChanged={changed} />}
       <AddForm funds={funds} onAdded={changed} portfolios={portfolios} defaultPortfolio={target} />
       <section className="card">
         <div className="card-head">
           <h2>{funds ? 'Your mutual funds' : 'Your stocks'} <span className="muted">({merged.length})</span></h2>
+          {kite && <div className="actions kite-link"><a className="button" href={KITE_LOGIN}>Sync Kite</a></div>}
           <ImportExport
             onPreview={(p, into) => { setMessage(null); setPreview({ ...p, into }); }}
             onMessage={setMessage}
