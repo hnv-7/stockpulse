@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { applyTheme, readPref, writePref, THEMES } from '../prefs.js';
+import { plural } from './holdings/shared.js';
 
 const THEME_LABEL = { system: 'Same as device', light: 'Light', dark: 'Dark' };
 
@@ -25,6 +26,9 @@ function Appearance() {
     </div>
   );
 }
+
+/** What a portfolio holds now, in words: "3 stocks, 2 MFs", or only the kind it has. '' when it holds nothing. */
+const heldIn = (p) => [p.stocks > 0 && plural(p.stocks, 'stock', 'stocks'), p.funds > 0 && plural(p.funds, 'MF', 'MFs')].filter(Boolean).join(', ');
 
 /** Add, rename and remove portfolios (e.g. one per family member or broker). */
 function Portfolios({ portfolios, onChange }) {
@@ -54,7 +58,7 @@ function Portfolios({ portfolios, onChange }) {
   };
   const rename = () => act(async () => { await api.renamePortfolio(editing.id, editing.name.trim()); setEditing(null); });
   const remove = (p) => {
-    const what = p.holdings ? ` and its ${p.holdings} ${p.holdings === 1 ? 'stock' : 'stocks'} and their sales` : '';
+    const what = p.holdings ? ` and its ${heldIn(p)} and their sales` : '';
     if (!window.confirm(`Remove the portfolio "${p.name}"${what}? This can't be undone.`)) return;
     act(() => api.removePortfolio(p.id), `Portfolio "${p.name}" removed.`);
   };
@@ -79,7 +83,7 @@ function Portfolios({ portfolios, onChange }) {
               </>
             ) : (
               <>
-                <span><strong>{p.name}</strong> <span className="muted small">{p.holdings} {p.holdings === 1 ? 'stock' : 'stocks'}</span></span>
+                <span><strong>{p.name}</strong> <span className="muted small">{heldIn(p) || 'Nothing held'}</span></span>
                 <span className="split-actions">
                   <button onClick={() => setEditing({ id: p.id, name: p.name })} disabled={busy}>Rename</button>
                   {portfolios.length > 1 && <button className="danger" onClick={() => remove(p)} disabled={busy}>Remove</button>}

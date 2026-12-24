@@ -184,16 +184,17 @@ export function holdingQueries(db, { one, many }) {
 
   return {
     // ---------- portfolios ----------
+    /** Each portfolio with how much it holds now: `holdings` in all, of which `stocks` (shares and ETFs) and `funds`. */
     async listPortfolios(userId) {
       await defaultPortfolio(db.query, userId);
       return (
         await many(
-          `SELECT p.id, p.name, p.created_at, COUNT(h.id) AS holdings
+          `SELECT p.id, p.name, p.created_at, COUNT(h.id) AS holdings, COUNT(h.id) FILTER (WHERE h.symbol LIKE 'MF:%') AS funds
              FROM portfolios p LEFT JOIN holdings h ON h.portfolio_id = p.id
             WHERE p.user_id = $1 GROUP BY p.id ORDER BY p.id`,
           [userId],
         )
-      ).map((r) => ({ id: n(r.id), name: r.name, holdings: n(r.holdings) }));
+      ).map((r) => ({ id: n(r.id), name: r.name, holdings: n(r.holdings), stocks: n(r.holdings) - n(r.funds), funds: n(r.funds) }));
     },
     async defaultPortfolioId(userId) {
       return defaultPortfolio(db.query, userId);
