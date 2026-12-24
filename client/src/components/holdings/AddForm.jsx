@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../../api.js';
 import { money, price } from '../../format.js';
 import SymbolSearch from '../SymbolSearch.jsx';
-import { todayIST, niceDate } from './shared.js';
+import { todayIST, niceDate, isFund as isFundSymbol } from './shared.js';
 
 export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = null }) {
   const [portfolioId, setPortfolioId] = useState(defaultPortfolio);
@@ -17,7 +17,7 @@ export default function AddForm({ onAdded, portfolios = [], defaultPortfolio = n
   const [busy, setBusy] = useState(false);
 
   // Mutual funds are bought in units, at the day's NAV.
-  const isFund = (picked?.symbol ?? query).toUpperCase().startsWith('MF:');
+  const isFund = isFundSymbol(picked?.symbol ?? query);
   const unit = isFund ? 'units' : 'shares';
 
   const submit = async (e, merge = false) => {
