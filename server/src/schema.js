@@ -264,6 +264,34 @@ CREATE TABLE IF NOT EXISTS stock_events (
   fetched_at        BIGINT NOT NULL
 );
 
+-- Kite (Zerodha) sync, one row per user who has synced. snapshot is what Kite returned at snapshot_at (delivery trades of
+-- the day and share quantities), kept only while the user reviews it. Kite's access token is never stored.
+CREATE TABLE IF NOT EXISTS kite_links (
+  user_id      BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  portfolio_id BIGINT REFERENCES portfolios(id) ON DELETE SET NULL,
+  synced_at    BIGINT,
+  snapshot     JSONB,
+  snapshot_at  BIGINT,
+  remind       BOOLEAN NOT NULL DEFAULT TRUE,
+  reminded_on  DATE
+);
+-- Kite trades already saved as a purchase or sale, so syncing again never adds them twice.
+CREATE TABLE IF NOT EXISTS kite_trades (
+  user_id   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  trade_key TEXT NOT NULL,
+  saved_at  BIGINT NOT NULL,
+  PRIMARY KEY (user_id, trade_key)
+);
+-- Shares of a stock the user said are not in Kite (held with another broker), or, when negative, that are in Kite but
+-- they don't want here. Taken into account when quantities are compared.
+CREATE TABLE IF NOT EXISTS kite_offsets (
+  user_id      BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  portfolio_id BIGINT NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+  symbol       TEXT NOT NULL,
+  quantity     DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (portfolio_id, symbol)
+);
+
 -- Rate-limit counters shared by every server instance (serverless instances don't share memory). Keys are hashed.
 CREATE TABLE IF NOT EXISTS rate_limits (
   key      TEXT PRIMARY KEY,

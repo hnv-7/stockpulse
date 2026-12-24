@@ -180,7 +180,7 @@ function Portfolio({ me, setMe, onSignedOut }) {
           <Dashboard report={report} period={period} setPeriod={setPeriod} goToStocks={() => setTab('holdings')} goToFunds={() => setTab('funds')} />
         )}
         {tab === 'markets' && <Markets />}
-        {tab === 'holdings' && <Holdings onChange={changed} portfolios={portfolios} scope={scope} />}
+        {tab === 'holdings' && <Holdings kite={!!me.kiteAvailable} onChange={changed} portfolios={portfolios} scope={scope} />}
         {tab === 'funds' && <Holdings funds onChange={changed} portfolios={portfolios} scope={scope} />}
         {tab === 'watchlist' && <Watchlist onChange={load} />}
         {tab === 'gains' && <CapitalGains />}

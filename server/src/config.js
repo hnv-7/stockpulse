@@ -31,6 +31,16 @@ export function getConfig(env = process.env) {
         return !!(this.botToken && this.botUsername && this.webhookSecret);
       },
     },
+    // Kite sync: the key and secret of a Kite Connect app. A Personal (free) app only works for its owner's Zerodha
+    // account, so `users` can limit the button to some sign-in emails; empty means everyone.
+    kite: {
+      apiKey: env.KITE_API_KEY || '',
+      apiSecret: env.KITE_API_SECRET || '',
+      users: (env.KITE_USERS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
+      get enabled() {
+        return !!(this.apiKey && this.apiSecret);
+      },
+    },
     smtp: {
       host: env.SMTP_HOST || '',
       port: int(env.SMTP_PORT, 587),
