@@ -3,11 +3,11 @@ import { istDate, addDays, isStale, marketStatus } from '../dates.js';
 import { buildReport, portfolioHistory, datedSales, mergeBySymbol } from '../analytics.js';
 import { BENCHMARK, indexChange, sameMoneyInIndex, relativePerformance } from '../benchmark.js';
 import { capitalGains, openPositions, harvesting, fyOf, TAX_RULES } from '../capital-gains.js';
-import { classifier } from '../assets.js';
+import { classifier, fundGroup } from '../assets.js';
 import { allocation, rebalance, dividendStart, dividendsReceived } from '../income.js';
 import { HttpError, parse } from '../http.js';
-import { periodSchema, rangeSchema, symbolSchema, targetsSchema } from '../schemas.js';
-import { SOLD_BACKFILL_RETRY_MS } from '../portfolio-data.js';
+import { periodSchema, rangeSchema, kindSchema, symbolSchema, targetsSchema } from '../schemas.js';
+import { SOLD_BACKFILL_RETRY_MS, onlyKind } from '../portfolio-data.js';
 import { upcomingEvents, refreshEvents, EVENTS_AHEAD_DAYS } from '../events.js';
 
 export const RANGE_DAYS = { '1m': 30, '3m': 90, '6m': 182, '1y': 365 };
@@ -20,9 +20,12 @@ export const LOOKUPS_PER_REQUEST = 5;
 
 /**
  * Reports over one portfolio (?portfolio=<id>) or all of them: the dashboard report, value over time, capital gains,
- * sectors, dividends, the Nifty 50 comparison and per-stock history. Needs a session.
+ * sectors, dividends, the Nifty 50 comparison and per-stock history. Value over time, sectors and the comparison can be
+ * about stocks or mutual funds alone (?kind=stocks, ?kind=funds). Needs a session.
  */
 export function reportRoutes(api, { store, tracker, lookups, data }) {
+  const kindOf = (req) => parse(kindSchema, req.query.kind) ?? null;
+
   /**
    * Stored company details (sector, kind, a fund's category) for `symbols`, looking up a few that are missing or old.
    * A failed lookup isn't saved, so it is tried again next time; "Yahoo has no sector" is saved and kept.
@@ -38,12 +41,12 @@ export function reportRoutes(api, { store, tracker, lookups, data }) {
     return info;
   }
 
+  // The report on everything held, with stocks and mutual funds also reported on their own.
   api.get('/report', async (req, res) => {
     const userId = req.session.user.id;
     const period = parse(periodSchema, req.query.period);
     const scope = await data.scopeOf(req);
     const ctx = await data.loadAll(userId, period, scope);
-    const report = buildReport(ctx);
     const symbols = ctx.holdings.map((h) => h.symbol);
     const asOf = await store.lastSnapshotTs(symbols);
     // Per stock: when its price was last fetched, and whether that is too old to call "current".
@@ -52,19 +55,26 @@ export function reportRoutes(api, { store, tracker, lookups, data }) {
     // Until a split is confirmed, the stock's quantity is in the old shares and its value is off.
     const pendingSplits = await store.pendingSplits(userId);
     const splitPending = new Set(pendingSplits.map((p) => p.symbol));
-    const rows = report.holdings.map((r) => {
-      const priceAsOf = fetchedAt.get(r.symbol) ?? null;
-      return { ...r, priceAsOf, stale: r.price != null && isStale(priceAsOf, now), splitPending: splitPending.has(r.symbol) };
-    });
+    // Weights, XIRR and what is lagging are all relative to the holdings a report covers, so each kind gets its own.
+    const reportOn = async (kind) => {
+      const report = buildReport({ ...ctx, holdings: onlyKind(ctx.holdings, kind), sales: onlyKind(ctx.sales, kind) });
+      const holdings = report.holdings.map((r) => {
+        const priceAsOf = fetchedAt.get(r.symbol) ?? null;
+        return { ...r, priceAsOf, stale: r.price != null && isStale(priceAsOf, now), splitPending: splitPending.has(r.symbol) };
+      });
+      return { ...report, holdings, realised: await store.salesTotals(userId, scope, kind) };
+    };
+    const [both, stocks, funds] = await Promise.all([reportOn(null), reportOn('stocks'), reportOn('funds')]);
     // Whether NSE is trading, from the latest day Nifty 50 has a price.
     const market = marketStatus((await store.seriesBounds(BENCHMARK.symbol))?.last, now);
-    res.json({ ...report, holdings: rows, asOf, pendingSplits, market, realised: await store.salesTotals(userId, scope) });
+    res.json({ ...both, asOf, pendingSplits, market, stocks, funds });
   });
 
   api.get('/portfolio/history', async (req, res) => {
     const range = parse(rangeSchema, req.query.range);
+    const kind = kindOf(req);
     const fromDate = addDays(istDate(), -RANGE_DAYS[range]);
-    const { holdings, soldLots, seriesBySymbol } = await data.loadHeld(req.session.user.id, fromDate, await data.scopeOf(req));
+    const { holdings, soldLots, seriesBySymbol } = await data.loadHeld(req.session.user.id, fromDate, await data.scopeOf(req), kind);
     res.json(portfolioHistory({ holdings, soldLots, seriesBySymbol, fromDate }));
   });
 
@@ -97,14 +107,21 @@ export function reportRoutes(api, { store, tracker, lookups, data }) {
   });
 
   // ---------- sectors and concentration ----------
-  // Targets are kept per portfolio, and separately for all portfolios together (scope 0).
+  // Targets are kept per portfolio, and separately for all portfolios together (scope 0). They are shares of everything
+  // held (mutual funds are one of the groups), so stocks or funds on their own come without them.
   api.get('/allocation', async (req, res) => {
     const userId = req.session.user.id;
+    const kind = kindOf(req);
     const scope = await data.scopeOf(req);
-    const ctx = await data.loadAll(userId, '1d', scope);
-    const report = buildReport(ctx);
-    const info = await stockInfoFor(ctx.holdings.map((h) => h.symbol));
-    const alloc = allocation(report.holdings, info);
+    const { holdings } = buildReport(await data.loadAll(userId, '1d', scope, kind));
+    const info = await stockInfoFor(holdings.map((h) => h.symbol));
+    if (kind === 'funds') {
+      // Funds are all one "sector", so among themselves they are split by what they invest in.
+      const groups = new Map(holdings.map((h) => [h.symbol, { sector: fundGroup({ name: h.name, category: info.get(h.symbol)?.industry }) }]));
+      return res.json(allocation(holdings, groups));
+    }
+    const alloc = allocation(holdings, info);
+    if (kind) return res.json(alloc);
     const targets = await store.allocationTargets(userId, scope ?? 0);
     res.json({ ...alloc, targets, rebalance: targets.length ? rebalance(alloc, targets) : null });
   });
@@ -196,7 +213,8 @@ export function reportRoutes(api, { store, tracker, lookups, data }) {
   // Your stocks against Nifty 50: over the report period, and since you bought (the same money on the same days).
   api.get('/benchmark', async (req, res) => {
     const period = parse(periodSchema, req.query.period);
-    const ctx = await data.loadAll(req.session.user.id, period, await data.scopeOf(req));
+    const kind = kindOf(req);
+    const ctx = await data.loadAll(req.session.user.id, period, await data.scopeOf(req), kind);
     const report = buildReport(ctx);
     const { today } = ctx;
     // The XIRR comparison uses what the portfolio XIRR uses: holdings with every purchase dated and a price known,
@@ -233,8 +251,9 @@ export function reportRoutes(api, { store, tracker, lookups, data }) {
 
   api.get('/benchmark/history', async (req, res) => {
     const range = parse(rangeSchema, req.query.range);
+    const kind = kindOf(req);
     const fromDate = addDays(istDate(), -RANGE_DAYS[range]);
-    const { holdings, soldLots, seriesBySymbol } = await data.loadHeld(req.session.user.id, fromDate, await data.scopeOf(req));
+    const { holdings, soldLots, seriesBySymbol } = await data.loadHeld(req.session.user.id, fromDate, await data.scopeOf(req), kind);
     const indexSeries = await indexSeriesFrom(fromDate);
     res.json({ ...BENCHMARK, points: relativePerformance({ holdings, soldLots, seriesBySymbol, indexSeries, fromDate }) });
   });

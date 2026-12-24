@@ -5,6 +5,8 @@ import { isPastOrToday } from './portfolio-io.js';
 
 export const periodSchema = z.enum(['1d', '1w', '1m', '3m', '1y']).default('1w');
 export const rangeSchema = z.enum(['1m', '3m', '6m', '1y']).default('3m');
+/** Which holdings to cover: 'stocks' (shares and ETFs) or 'funds' (mutual funds); both when left out. */
+export const kindSchema = z.enum(['stocks', 'funds']).optional();
 
 /** NSE/BSE tickers (INFY.NS), indices are not accepted; mutual funds are "MF:" plus their AMFI scheme code. */
 export const symbolSchema = z

@@ -6,7 +6,7 @@ import { previewImport } from '../import-mapping.js';
 import { ImportError, MAX_FILE_BYTES } from '../import-formats.js';
 import { suggestRatio } from '../splits.js';
 import { HttpError, parse, parseId } from '../http.js';
-import { holdingSchema, holdingUpdateSchema, moveSchema, sellSchema, splitRatioSchema } from '../schemas.js';
+import { holdingSchema, holdingUpdateSchema, kindSchema, moveSchema, sellSchema, splitRatioSchema } from '../schemas.js';
 
 /** Search, holdings and their purchases, import/export, sales, and splits waiting to be confirmed. Needs a session. */
 export function holdingRoutes(api, { store, tracker, config, limiter, lookups, data }) {
@@ -213,7 +213,7 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
   api.get('/sales', async (req, res) => {
     const userId = req.session.user.id;
     const scope = await data.scopeOf(req);
-    const kind = parse(z.enum(['stocks', 'funds']).optional(), req.query.kind) ?? null; // both when left out
+    const kind = parse(kindSchema, req.query.kind) ?? null;
     res.json({ totals: await store.salesTotals(userId, scope, kind), items: await store.listSales(userId, 200, scope, kind) });
   });
 

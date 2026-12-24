@@ -2,7 +2,8 @@ const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 const inr2 = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const money = (n) => (n == null ? '—' : `₹${inr.format(Math.round(n))}`);
-const compact = new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 1 });
+// Two decimals, so nearby axis labels such as ₹3.75L and ₹3.8L don't come out the same.
+const compact = new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 2 });
 export const compactMoney = (n) => (n == null ? '—' : `₹${compact.format(n)}`);
 export const price = (n) => (n == null ? '—' : `₹${inr2.format(n)}`);
 export const signedMoney = (n) =>

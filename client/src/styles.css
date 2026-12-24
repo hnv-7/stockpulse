@@ -148,10 +148,42 @@ main { display: flex; flex-direction: column; gap: 16px; }
 .stat-value { font-size: 22px; font-weight: 600; }
 .stat-sub { font-size: 12px; color: var(--muted); }
 .period-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--muted); }
+.period-bar h2 { margin: 0 auto 0 0; font-size: 18px; color: var(--text); }
+/* Dashboard: stocks and mutual funds each on their own card, which also chooses what the rest of the page is about */
+.sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.side:only-child { grid-column: 1 / -1; }
+.side.pick { cursor: pointer; }
+.side.pick:hover:not(.on) { border-color: var(--input-line); background: var(--hover); }
+.side.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.side-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 8px; }
+.side-head h2 { margin: 0; }
+.side-head h2 button, .side-head h2 button:hover { border: 0; background: none; padding: 0; font: inherit; }
+.side-hint { margin-left: auto; padding: 1px 0; font-size: 12px; font-weight: 600; color: var(--accent); }
+.side.on .side-hint { padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr)); gap: 10px 14px; margin: 0; }
+.figures dt { color: var(--muted); font-size: 12px; }
+.figures dd { margin: 0; font-size: 15px; font-weight: 600; }
+.figures dd .small { font-weight: 400; }
+.figures dd.note { color: var(--muted); font-size: 12px; font-weight: 400; }
+.figures .main { grid-column: 1 / -1; }
+.figures .main dd { font-size: clamp(19px, 6vw, 26px); line-height: 1.25; } /* smaller on phones, to stay inside its card */
+/* Both together: the same figures on one line */
+.side.slim { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; padding: 10px 16px; }
+.slim .side-head { margin: 0; }
+.slim .side-head h2 { font-size: 14px; }
+.slim .side-hint { margin-left: 0; }
+.slim .figures { flex: 1; }
+.slim .figures .main { grid-column: auto; }
+.slim .figures dd, .slim .figures .main dd { font-size: 14px; line-height: inherit; }
+/* A card waiting for the figures of a newly chosen side, range or period */
+.busy { opacity: 0.55; transition: opacity 0.15s 0.1s; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .insight-list { list-style: none; margin: 0; padding: 0; }
 .insight-list li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .insight-list li:first-child { border-top: 0; }
+.insight-list li > button { text-align: left; }
+/* A fund's name is long, so its figures go under it */
+.insight-list li.long { flex-direction: column; align-items: flex-start; gap: 0; }
 .pos { color: var(--pos); }
 .neg { color: var(--neg); }
 .muted { color: var(--muted); }
@@ -178,6 +210,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 8px 10px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { color: var(--muted); font-weight: 500; font-size: 12px; border-top: 0; }
 .r { text-align: right; }
+.figures-table td.r { white-space: nowrap; }
 th button.sort-btn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 th button.sort-btn:hover:not(:disabled) { background: none; color: var(--text); }
 th button.sort-btn.on { color: var(--accent); font-weight: 600; }
@@ -257,6 +290,9 @@ tr.sell-row > td { padding: 0; }
   .tab { white-space: nowrap; padding: 8px 10px; }
   .asof { flex-wrap: wrap; gap: 6px 10px; }
   .market-closed { white-space: normal; }
+  .period-bar .seg button { padding-inline: 8px; }
+  .slim .side-head { flex-basis: 100%; }
+  .slim .side-hint { margin-left: auto; }
 }
 
 /* Comparison with Nifty 50 */
