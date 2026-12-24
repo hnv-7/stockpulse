@@ -7,7 +7,7 @@ import SellRow from './SellRow.jsx';
  * The holdings on one tab: stocks (with ETFs, which trade like shares) or mutual funds.
  * Funds are listed by name, since their symbol is only an AMFI scheme code.
  */
-export default function HoldingsTable({ rows, funds = false, sellingId, onSelling, onChanged, onSold, portfolios }) {
+export default function HoldingsTable({ rows, funds = false, sellingId, onSelling, onChanged, onSold, portfolios, brokers }) {
   const first = funds ? 'name' : 'symbol';
   const { sorted, sort, toggle } = useSort(rows, { key: first, dir: 'asc' });
 
@@ -29,8 +29,8 @@ export default function HoldingsTable({ rows, funds = false, sellingId, onSellin
         <tbody>
           {sorted.map((h) => (
             <Fragment key={h.id}>
-              <HoldingRow h={h} onChanged={onChanged} selling={sellingId === h.id} onSell={() => onSelling(sellingId === h.id ? null : h.id)} portfolios={portfolios} />
-              {sellingId === h.id && <SellRow h={h} onDone={onSold} onCancel={() => onSelling(null)} />}
+              <HoldingRow h={h} onChanged={onChanged} selling={sellingId === h.id} onSell={() => onSelling(sellingId === h.id ? null : h.id)} portfolios={portfolios} brokers={brokers} />
+              {sellingId === h.id && <SellRow h={h} elsewhere={brokers.mixed[h.id] ?? 0} onDone={onSold} onCancel={() => onSelling(null)} />}
             </Fragment>
           ))}
         </tbody>

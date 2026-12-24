@@ -1,14 +1,16 @@
 import { Fragment, useState } from 'react';
 import { api } from '../../api.js';
 import { money, price, signedMoney, pct, tone } from '../../format.js';
+import BrokerSelect from './BrokerSelect.jsx';
 import { todayIST, niceDate, shares, isFund, labelOf } from './shared.js';
 
 /** Inline form to correct a recorded sale. The server undoes the old sale and applies the new one in one step. */
-function EditSaleRow({ s, onDone, onCancel }) {
+function EditSaleRow({ s, brokers, onDone, onCancel }) {
   const [quantity, setQuantity] = useState(String(s.quantity));
   const [salePrice, setSalePrice] = useState(String(s.salePrice));
   const [charges, setCharges] = useState(s.charges ? String(s.charges) : '');
   const [saleDate, setSaleDate] = useState(s.saleDate);
+  const [broker, setBroker] = useState(s.broker ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -21,7 +23,7 @@ function EditSaleRow({ s, onDone, onCancel }) {
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await api.updateSale(s.id, { quantity: qty, salePrice: sp, charges: fee, saleDate });
+      const r = await api.updateSale(s.id, { quantity: qty, salePrice: sp, charges: fee, saleDate, ...(broker !== (s.broker ?? '') ? { broker: broker || null } : {}) });
       onDone(`Sale of ${labelOf(s)} updated.${r.reopened ? ` The ${fund ? 'fund' : 'stock'} is back in your holdings.` : ''}`);
     } catch (e) {
       setError(e.message);
@@ -50,6 +52,11 @@ function EditSaleRow({ s, onDone, onCancel }) {
             <label className="field">Sale date
               <input type="date" max={todayIST()} value={saleDate} onChange={(e) => setSaleDate(e.target.value)} />
             </label>
+            {(s.broker || brokers.used.length > 0) && (
+              <label className="field">Sold from
+                <BrokerSelect value={broker} onChange={setBroker} brokers={brokers} label="Sold from" empty="No broker set" />
+              </label>
+            )}
           </div>
           {error && <div className="error" role="alert">{error}</div>}
           <div className="actions">
@@ -63,7 +70,7 @@ function EditSaleRow({ s, onDone, onCancel }) {
 }
 
 /** Every stock sold so far (or fund, with `funds`), newest first, with the profit or loss booked on each sale. */
-export default function SalesHistory({ funds = false, sales, onChanged, onMessage }) {
+export default function SalesHistory({ funds = false, sales, brokers, onChanged, onMessage }) {
   const [editingId, setEditingId] = useState(null);
   if (!sales || !sales.items.length) return null;
   const { totals } = sales;
@@ -101,7 +108,7 @@ export default function SalesHistory({ funds = false, sales, onChanged, onMessag
               <Fragment key={s.id}>
                 <tr>
                   <td className="nowrap">{niceDate(s.saleDate)}</td>
-                  <td><strong>{labelOf(s)}</strong><div className="muted small">{funds ? s.symbol : s.name}</div></td>
+                  <td><strong>{labelOf(s)}</strong><div className="muted small">{funds ? s.symbol : s.name}{s.broker && ` · ${s.broker}`}</div></td>
                   <td className="r">
                     {s.quantity}
                     {s.splitFactor !== 1 && (
@@ -122,6 +129,7 @@ export default function SalesHistory({ funds = false, sales, onChanged, onMessag
                 {editingId === s.id && (
                   <EditSaleRow
                     s={s}
+                    brokers={brokers}
                     onCancel={() => setEditingId(null)}
                     onDone={async (text) => { setEditingId(null); onMessage({ ok: true, text }); await onChanged(); }}
                   />

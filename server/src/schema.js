@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS kite_trades (
   PRIMARY KEY (user_id, trade_key)
 );
 -- Shares of a stock the user said are not in Kite (held with another broker), or, when negative, that are in Kite but
--- they don't want here. Taken into account when quantities are compared.
+-- they don't want here. Taken into account when quantities are compared. Purchases whose broker is set to another one are
+-- left out of that comparison, so they aren't counted here.
 CREATE TABLE IF NOT EXISTS kite_offsets (
   user_id      BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   portfolio_id BIGINT NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
@@ -291,6 +292,12 @@ CREATE TABLE IF NOT EXISTS kite_offsets (
   quantity     DOUBLE PRECISION NOT NULL,
   PRIMARY KEY (portfolio_id, symbol)
 );
+
+-- The broker (demat account) each purchase is with, and the one a sale was made from; NULL when not said. A sale uses up
+-- the oldest purchases with its own broker, and sale_lots remembers each purchase's broker so undoing a sale restores it.
+ALTER TABLE holding_lots ADD COLUMN IF NOT EXISTS broker TEXT;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS broker TEXT;
+ALTER TABLE sale_lots ADD COLUMN IF NOT EXISTS broker TEXT;
 
 -- Rate-limit counters shared by every server instance (serverless instances don't share memory). Keys are hashed.
 CREATE TABLE IF NOT EXISTS rate_limits (

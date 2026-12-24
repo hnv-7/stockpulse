@@ -137,6 +137,7 @@ function Review({ review, portfolios, onMessage, onReload, onClosed, onChanged }
   const leaveOut = (list) => act(async () => {
     await api.kiteLeaveOut(review.takenAt, list.map((i) => i.symbol));
     await onReload();
+    await onChanged();
   });
   const compareWith = (e) => act(async () => {
     await api.kiteSettings({ portfolioId: Number(e.target.value) });
@@ -193,7 +194,7 @@ function Review({ review, portfolios, onMessage, onReload, onClosed, onChanged }
       {sells.length > 0 && (
         <>
           <h3>Sold</h3>
-          <p className="muted small">Tick a sale to record it. Your oldest purchases are sold first.</p>
+          <p className="muted small">Tick a sale to record it. Your oldest purchases with Zerodha are sold first.</p>
           <Table head={['Stock', 'Qty', 'Price', 'Received', 'Charges (₹)', 'Sold']}>
             {sells.map((i) => (
               <tr key={i.id}>

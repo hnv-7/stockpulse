@@ -1,3 +1,4 @@
+import { inKiteCompare } from './brokers.js';
 import { isFund } from './mf.js';
 
 /**
@@ -5,6 +6,7 @@ import { isFund } from './mf.js';
  *
  * The rule that keeps purchases from being added twice: a trade is only suggested when the portfolio is short of those
  * shares. Someone who already typed in today's purchase has the shares, so it is listed as already there instead.
+ * Purchases and sales marked as with another broker are left out of the comparison.
  */
 const EPS = 0.0001;
 const round = (v, dp = 4) => Math.round(v * 10 ** dp) / 10 ** dp;
@@ -67,7 +69,7 @@ function sortOrders(orders, gap, entered) {
  * saved: trade keys saved by earlier syncs; offsets: symbol -> shares the user said to leave out of the comparison;
  * splitPending: symbols with a split still to be confirmed.
  *
- * Returns {items, held}, items being
+ * Returns {items, held} (held: symbol -> all shares held, with any broker), items being
  *   buy / sell: an order of the day. `suggested` when the portfolio lacks it; `already` when it seems to be there;
  *   missing: shares in Kite from an earlier day, with an estimated cost where it can be worked out;
  *   extra: shares in the portfolio that Kite doesn't have (sold on an earlier day, or held with another broker);
@@ -100,8 +102,9 @@ export function planSync({ snapshot, holdings, sales = [], saved = new Set(), of
   const held = new Map();
   for (const s of [...stocks.values()].sort((a, b) => a.symbol.localeCompare(b.symbol))) {
     const base = { symbol: s.symbol, name: s.held?.name ?? s.name };
-    const have = s.held?.quantity ?? 0;
-    held.set(s.symbol, have);
+    held.set(s.symbol, s.held?.quantity ?? 0);
+    const mine = (s.held?.lots ?? []).filter(inKiteCompare);
+    const have = s.held?.lots ? round(mine.reduce((a, l) => a + l.quantity, 0)) : s.held?.quantity ?? 0;
     const all = groupOrders(s.trades);
     const bought = all.filter((o) => o.side === 'buy').reduce((a, o) => a + o.quantity, 0);
     const sold = all.filter((o) => o.side === 'sell').reduce((a, o) => a + o.quantity, 0);
@@ -115,8 +118,8 @@ export function planSync({ snapshot, holdings, sales = [], saved = new Set(), of
     // What the user typed in for those days, leaving out what earlier syncs saved.
     const days = new Set(all.map((o) => o.date));
     const entered = [
-      ...(s.held?.lots ?? []).filter((l) => days.has(l.purchase_date)).map((l) => ({ side: 'buy', date: l.purchase_date, quantity: l.quantity, price: l.invested / l.quantity })),
-      ...sales.filter((x) => x.symbol === s.symbol && days.has(x.saleDate)).map((x) => ({ side: 'sell', date: x.saleDate, quantity: x.quantity, price: x.salePrice })),
+      ...mine.filter((l) => days.has(l.purchase_date)).map((l) => ({ side: 'buy', date: l.purchase_date, quantity: l.quantity, price: l.invested / l.quantity })),
+      ...sales.filter((x) => x.symbol === s.symbol && inKiteCompare(x) && days.has(x.saleDate)).map((x) => ({ side: 'sell', date: x.saleDate, quantity: x.quantity, price: x.salePrice })),
     ];
     for (const o of groupOrders(s.trades.filter((t) => saved.has(t.key)))) {
       const i = entered.findIndex((e) => e.side === o.side && e.date === o.date && same(e.quantity, o.quantity) && Math.abs(e.price - o.price) <= o.price * 0.0001);
@@ -142,7 +145,7 @@ export function planSync({ snapshot, holdings, sales = [], saved = new Set(), of
     }
     if (same(rest, 0)) continue;
     const shared = { ...base, quantity: Math.abs(rest), lastPrice: s.lastPrice || null, inKite: s.inKite, offset: round(offset - rest) };
-    if (rest > 0) items.push({ ...shared, id: `missing:${s.symbol}`, type: 'missing', estimate: estimateCost(s, days, rest, have, offset) });
+    if (rest > 0) items.push({ ...shared, id: `missing:${s.symbol}`, type: 'missing', estimate: estimateCost(s, mine, days, rest, have, offset) });
     else items.push({ ...shared, id: `extra:${s.symbol}`, type: 'extra' });
   }
   return { items, held };
@@ -152,11 +155,11 @@ export function planSync({ snapshot, holdings, sales = [], saved = new Set(), of
  * What `quantity` missing shares probably cost: Kite's total cost less what the portfolio's other shares cost. null when
  * the shares compared aren't the same ones, or the answer is far from Kite's average price (so something else is off).
  */
-function estimateCost(s, days, quantity, have, offset) {
+function estimateCost(s, mine, days, quantity, have, offset) {
   const avg = s.quantity > 0 ? s.cost / s.quantity : 0;
   if (!(avg > 0)) return null;
   if (have === 0) return round(avg * quantity, 2);
-  const older = (s.held.lots ?? []).filter((l) => !days.has(l.purchase_date));
+  const older = mine.filter((l) => !days.has(l.purchase_date));
   const olderQty = older.reduce((a, l) => a + l.quantity, 0);
   if (offset !== 0 || !same(olderQty + quantity, s.quantity)) return null;
   const cost = s.cost - older.reduce((a, l) => a + l.invested, 0);

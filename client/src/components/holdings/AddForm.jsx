@@ -2,16 +2,19 @@ import { useState } from 'react';
 import { api } from '../../api.js';
 import { money, price } from '../../format.js';
 import SymbolSearch from '../SymbolSearch.jsx';
+import BrokerSelect from './BrokerSelect.jsx';
 import { todayIST, niceDate, isFund } from './shared.js';
 
 /** Adds a purchase of a stock, or of a mutual fund (`funds`), which is bought in units at the day's NAV. */
-export default function AddForm({ funds = false, onAdded, portfolios = [], defaultPortfolio = null }) {
+export default function AddForm({ funds = false, onAdded, portfolios = [], defaultPortfolio = null, brokers }) {
   const [portfolioId, setPortfolioId] = useState(defaultPortfolio);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState(null);
   const [quantity, setQuantity] = useState('');
   const [invested, setInvested] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
+  const [chosenBroker, setBroker] = useState(null); // kept for the next purchase
+  const broker = chosenBroker ?? (brokers.used.length === 1 ? brokers.used[0] : '');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [duplicate, setDuplicate] = useState(null); // what is already held, awaiting the user's OK to add to it
@@ -37,6 +40,7 @@ export default function AddForm({ funds = false, onAdded, portfolios = [], defau
         ...(quantity ? { quantity: Number(quantity) } : {}),
         ...(invested ? { invested: Number(invested) } : {}),
         ...(purchaseDate ? { purchaseDate } : {}),
+        ...(broker ? { broker } : {}),
         ...(merge ? { merge: true } : {}),
         ...(portfolioId ? { portfolioId: Number(portfolioId) } : {}),
       });
@@ -94,6 +98,10 @@ export default function AddForm({ funds = false, onAdded, portfolios = [], defau
         <label>
           Total invested (₹)
           <input type="number" min="0" step="any" value={invested} onChange={(e) => setInvested(e.target.value)} required={!purchaseDate || !quantity} />
+        </label>
+        <label>
+          {funds ? 'Bought through' : 'Broker'} (optional)
+          <BrokerSelect value={broker} onChange={setBroker} brokers={brokers} label={funds ? 'Bought through' : 'Broker'} />
         </label>
       </div>
       {purchaseDate && (

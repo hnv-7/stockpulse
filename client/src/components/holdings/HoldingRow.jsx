@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { money, price, signedMoney, pct, tone, timeAgo } from '../../format.js';
-import { todayIST, niceDate, isFund, labelOf } from './shared.js';
+import { byBroker } from '../../brokers.js';
+import BrokerSelect from './BrokerSelect.jsx';
+import { todayIST, niceDate, isFund, labelOf, shares } from './shared.js';
 
 /** Shown instead of a purchase date when there is none: exports leave it blank and trackers like Google Finance ask for it. */
 function AddDate({ symbol, onClick, label = 'Add date' }) {
@@ -19,16 +21,17 @@ function AddDate({ symbol, onClick, label = 'Add date' }) {
 }
 
 /** One purchase of a stock, with its own date, quantity and amount. */
-function LotRow({ h, lot, onChanged }) {
+function LotRow({ h, lot, brokers, onChanged }) {
   const [editing, setEditing] = useState(false);
   const [quantity, setQuantity] = useState(String(lot.quantity));
   const [invested, setInvested] = useState(String(lot.invested));
   const [purchaseDate, setPurchaseDate] = useState(lot.purchase_date ?? '');
+  const [broker, setBroker] = useState(lot.broker ?? '');
   const [error, setError] = useState('');
 
   const save = async () => {
     try {
-      await api.updateLot(h.id, lot.id, { quantity: Number(quantity), invested: Number(invested), purchaseDate: purchaseDate || null });
+      await api.updateLot(h.id, lot.id, { quantity: Number(quantity), invested: Number(invested), purchaseDate: purchaseDate || null, broker: broker || null });
       setEditing(false); setError('');
       onChanged();
     } catch (e) {
@@ -55,7 +58,8 @@ function LotRow({ h, lot, onChanged }) {
           <td className="r"><input type="date" max={todayIST()} value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} aria-label="Purchase date" /></td>
           <td colSpan={3} className="r">
             {error && <span className="neg small">{error} </span>}
-            <button onClick={save}>Save</button> <button onClick={() => { setEditing(false); setError(''); }}>Cancel</button>
+            <BrokerSelect value={broker} onChange={setBroker} brokers={brokers} label="Broker" empty="No broker set" />{' '}
+            <button onClick={save}>Save</button> <button onClick={() => { setEditing(false); setError(''); setBroker(lot.broker ?? ''); }}>Cancel</button>
           </td>
         </>
       ) : (
@@ -65,7 +69,10 @@ function LotRow({ h, lot, onChanged }) {
           <td className="r nowrap">
             {lot.purchase_date ? niceDate(lot.purchase_date) : <AddDate symbol={labelOf(h)} onClick={() => setEditing(true)} />}
           </td>
-          <td colSpan={3} className="r">{error && <span className="neg small">{error}</span>}</td>
+          <td colSpan={3} className="r">
+            {lot.broker && <span className="muted small">with {lot.broker}</span>}
+            {error && <span className="neg small"> {error}</span>}
+          </td>
         </>
       )}
       <td className="r nowrap">
@@ -75,20 +82,22 @@ function LotRow({ h, lot, onChanged }) {
   );
 }
 
-export default function HoldingRow({ h, onChanged, onSell, selling, portfolios = [] }) {
+export default function HoldingRow({ h, onChanged, onSell, selling, brokers, portfolios = [] }) {
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
   const multi = (h.lots?.length ?? 0) > 1; // bought on several occasions: edit each purchase on its own
   const [quantity, setQuantity] = useState(String(h.quantity));
   const [invested, setInvested] = useState(String(h.invested));
   const [purchaseDate, setPurchaseDate] = useState(h.purchase_date ?? '');
+  // Bought once: the one purchase's broker is edited here too.
+  const only = multi ? null : h.lots?.[0]?.broker ?? null;
+  const [broker, setBroker] = useState(only ?? '');
   const [error, setError] = useState('');
   // The row is keyed by id, so refresh the edit fields whenever the saved figures change.
   useEffect(() => {
-    setQuantity(String(h.quantity)); setInvested(String(h.invested)); setPurchaseDate(h.purchase_date ?? '');
-  }, [h.quantity, h.invested, h.purchase_date]);
-
-
+    setQuantity(String(h.quantity)); setInvested(String(h.invested)); setPurchaseDate(h.purchase_date ?? ''); setBroker(only ?? '');
+  }, [h.quantity, h.invested, h.purchase_date, only]);
+  const groups = byBroker(h.lots ?? []);
 
   const save = async () => {
     try {
@@ -96,6 +105,7 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
         quantity: Number(quantity),
         invested: Number(invested),
         purchaseDate: purchaseDate || null, // empty clears the date
+        broker: broker || null,
       });
       setEditing(false); setError('');
       onChanged();
@@ -126,6 +136,13 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
         {isFund(h.symbol)
           ? <><strong>{h.name}</strong><div className="muted small">{h.symbol}</div></>
           : <><strong>{h.symbol}</strong><div className="muted small">{h.name}</div></>}
+        {groups.some((g) => g.broker) && (
+          <div className="muted small">
+            {groups.length === 1 ? `with ${groups[0].broker}` : groups.map((g) => (
+              <div key={g.broker ?? ''} className="nowrap">{shares(g.quantity)} {g.broker ? `with ${g.broker}` : 'with no broker set'}</div>
+            ))}
+          </div>
+        )}
         {h.portfolioName && <span className="mk-tag">{h.portfolioName}</span>}
         {h.splitPending && <span className="stale" title="A split or bonus issue is waiting for you to confirm it, above">Split to confirm</span>}
       </td>
@@ -136,7 +153,8 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
           <td className="r"><input type="date" max={todayIST()} value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} aria-label="Purchase date" /></td>
           <td colSpan={3} className="r">
             {error && <span className="neg small">{error} </span>}
-            <button onClick={save}>Save</button> <button onClick={() => setEditing(false)}>Cancel</button>
+            <BrokerSelect value={broker} onChange={setBroker} brokers={brokers} label="Broker" empty="No broker set" />{' '}
+            <button onClick={save}>Save</button> <button onClick={() => { setEditing(false); setBroker(only ?? ''); }}>Cancel</button>
           </td>
         </>
       ) : (
@@ -174,7 +192,7 @@ export default function HoldingRow({ h, onChanged, onSell, selling, portfolios =
         )}
       </td>
     </tr>
-    {multi && open && h.lots.map((l) => <LotRow key={`${l.id}-${l.quantity}-${l.invested}-${l.purchase_date}`} h={h} lot={l} onChanged={onChanged} />)}
+    {multi && open && h.lots.map((l) => <LotRow key={`${l.id}-${l.quantity}-${l.invested}-${l.purchase_date}-${l.broker}`} h={h} lot={l} brokers={brokers} onChanged={onChanged} />)}
     </>
   );
 }

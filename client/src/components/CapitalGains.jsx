@@ -25,13 +25,14 @@ function Term({ term }) {
 
 /** Download the year's rows as CSV, e.g. for a tax return or an accountant. */
 function downloadCsv(data) {
-  const head = ['Sale date', 'Symbol', 'Name', 'Shares', 'Purchase date', 'Days held', 'Type', 'Sale value', 'Charges', 'Cost', 'Gain'];
+  const brokers = data.rows.some((r) => r.broker);
+  const head = ['Sale date', 'Symbol', 'Name', ...(brokers ? ['Broker'] : []), 'Shares', 'Purchase date', 'Days held', 'Type', 'Sale value', 'Charges', 'Cost', 'Gain'];
   const cell = (v) => {
     const s = v == null ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [head, ...data.rows.map((r) => [
-    r.saleDate, r.symbol, r.name, r.quantity, r.purchaseDate ?? '', r.holdingDays ?? '', TERM[r.term],
+    r.saleDate, r.symbol, r.name, ...(brokers ? [r.broker] : []), r.quantity, r.purchaseDate ?? '', r.holdingDays ?? '', TERM[r.term],
     r.proceeds.toFixed(2), r.charges.toFixed(2), r.cost.toFixed(2), r.gain.toFixed(2),
   ])].map((row) => row.map(cell).join(','));
   const url = URL.createObjectURL(new Blob([`${lines.join('\n')}\n`], { type: 'text/csv' }));
@@ -110,7 +111,7 @@ function SalesTable({ data }) {
           {data.rows.map((r, i) => (
             <tr key={`${r.saleId}-${i}`}>
               <td className="nowrap">{niceDate(r.saleDate)}</td>
-              <td><strong>{r.symbol}</strong><div className="muted small">{r.name}</div></td>
+              <td><strong>{r.symbol}</strong><div className="muted small">{r.name}{r.broker && ` · ${r.broker}`}</div></td>
               <td className="r">{shares(r.quantity)}</td>
               <td className="nowrap">{niceDate(r.purchaseDate)}</td>
               <td className="nowrap">{heldFor(r.holdingDays)}</td>
@@ -155,7 +156,7 @@ function StillHeld({ open }) {
             <tbody>
               {turningLongTerm.map((l, i) => (
                 <tr key={`${l.symbol}-${l.purchaseDate}-${i}`}>
-                  <td><strong>{l.symbol}</strong><div className="muted small">{l.name}</div></td>
+                  <td><strong>{l.symbol}</strong><div className="muted small">{l.name}{l.broker && ` · ${l.broker}`}</div></td>
                   <td className="nowrap">{niceDate(l.purchaseDate)}</td>
                   <td className="r">{shares(l.quantity)}</td>
                   <td className="nowrap">{niceDate(l.longTermOn)} <span className="muted small">in {l.daysToLongTerm} {l.daysToLongTerm === 1 ? 'day' : 'days'}</span></td>
@@ -175,6 +176,8 @@ function StillHeld({ open }) {
  * long-term exemption by selling and buying back.
  */
 function SaveTax({ h }) {
+  // A stock with two brokers is two rows, each about the shares with one of them.
+  const at = (x) => x.split && <div className="muted small">{x.broker ? `with ${x.broker}` : 'with no broker set'}</div>;
   const { losses, allLosses, exemption } = h;
   const hasLosses = losses.length > 0;
   const hasGains = exemption.picks.length > 0;
@@ -215,9 +218,9 @@ function SaveTax({ h }) {
               </thead>
               <tbody>
                 {losses.map((l) => (
-                  <tr key={l.symbol}>
+                  <tr key={`${l.symbol}|${l.broker}`}>
                     <td><strong>{l.symbol}</strong><div className="muted small">{l.name}</div></td>
-                    <td className="r">all {shares(l.quantity)}</td>
+                    <td className="r">all {shares(l.quantity)}{at(l)}</td>
                     <td className="r">{money(l.value)}</td>
                     <td className="r neg">
                       {signedMoney(l.loss)}
@@ -249,9 +252,9 @@ function SaveTax({ h }) {
               <thead><tr><th>Stock</th><th className="r">Sell and buy back</th><th className="r">Worth</th><th className="r">Gain booked tax-free</th></tr></thead>
               <tbody>
                 {exemption.picks.map((p) => (
-                  <tr key={p.symbol}>
+                  <tr key={`${p.symbol}|${p.broker}`}>
                     <td><strong>{p.symbol}</strong><div className="muted small">{p.name}</div></td>
-                    <td className="r">{shares(p.quantity)}</td>
+                    <td className="r">{shares(p.quantity)}{at(p)}</td>
                     <td className="r">{money(p.value)}</td>
                     <td className="r pos">{signedMoney(p.gain)}</td>
                   </tr>
@@ -263,7 +266,7 @@ function SaveTax({ h }) {
       )}
       {(hasLosses || hasGains) && (
         <p className="muted small">
-          At today's prices, selling your oldest purchases first. Each sale and purchase has costs (STT alone is about{' '}
+          At today's prices, selling your oldest purchases with each broker first. Each sale and purchase has costs (STT alone is about{' '}
           {h.roundTripCostPct}% of the value for selling and buying back), and prices move between the two trades. Only shares and
           equity funds with every purchase dated are included. An idea to check, not advice.
         </p>
@@ -333,7 +336,7 @@ export default function CapitalGains() {
         </div>
         <p className="muted">
           Profit booked from your sales between {niceDate(data.from)} and {niceDate(data.to)}, split the way income tax treats listed
-          shares: sold after holding them more than 12 months is long-term, otherwise short-term. Your oldest shares are sold first.
+          shares: sold after holding them more than 12 months is long-term, otherwise short-term. Your oldest shares with the broker you sold from go first.
         </p>
         <Totals data={data} />
         <Notes data={data} />

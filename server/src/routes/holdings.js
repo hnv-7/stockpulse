@@ -6,10 +6,11 @@ import { previewImport } from '../import-mapping.js';
 import { ImportError, MAX_FILE_BYTES } from '../import-formats.js';
 import { suggestRatio } from '../splits.js';
 import { HttpError, parse, parseId } from '../http.js';
-import { holdingSchema, holdingUpdateSchema, kindSchema, moveSchema, sellSchema, splitRatioSchema } from '../schemas.js';
+import { brokerProblem, canonicalBroker, COMMON_BROKERS } from '../brokers.js';
+import { holdingSchema, holdingUpdateSchema, kindSchema, lotBrokersSchema, moveSchema, sellSchema, splitRatioSchema } from '../schemas.js';
 
 /** Search, holdings and their purchases, import/export, sales, and splits waiting to be confirmed. Needs a session. */
-export function holdingRoutes(api, { store, tracker, config, limiter, lookups, data }) {
+export function holdingRoutes(api, { store, tracker, config, limiter, lookups, data, kiteSync }) {
   /** The portfolio new holdings go to: ?portfolio=<id> or the body's portfolioId (one the user owns), else their first. */
   async function targetPortfolio(req, bodyId) {
     const userId = req.session.user.id;
@@ -18,6 +19,12 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
       return bodyId;
     }
     return (await data.scopeOf(req)) ?? (await store.defaultPortfolioId(userId));
+  }
+
+  /** Give a request body's broker the spelling the user already uses. Left out stays left out, blank becomes null. */
+  async function withBroker(userId, body) {
+    if (body.broker === undefined) return body;
+    return { ...body, broker: canonicalBroker(body.broker, body.broker ? await store.brokerNames(userId) : []) };
   }
 
   api.get('/search', limiter('search', 60_000, 30), async (req, res) => {
@@ -30,7 +37,8 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
 
   // Download the portfolio as CSV. The same columns are accepted by the import below. Purchase Price (the average cost
   // per share) is there for trackers such as Google Finance, which ask for a price per share rather than a total; our
-  // import reads it only when Invested is blank. Across several portfolios each row also says which one it is in.
+  // import reads it only when Invested is blank. Across several portfolios each row also says which one it is in, and
+  // once brokers are set a stock has a row per broker.
   api.get('/holdings/export', async (req, res) => {
     const userId = req.session.user.id;
     const scope = await data.scopeOf(req);
@@ -38,11 +46,21 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
     const portfolios = await store.listPortfolios(userId);
     const named = scope == null && portfolios.length > 1;
     const nameOf = new Map(portfolios.map((p) => [p.id, p.name]));
+    const withBrokers = holdings.some((h) => h.lots.some((l) => l.broker));
+    const rows = holdings.flatMap((h) =>
+      [...new Set(h.lots.map((l) => l.broker))].map((broker, _, all) => {
+        if (all.length === 1) return { ...h, broker };
+        const lots = h.lots.filter((l) => l.broker === broker);
+        const total = (f, dp) => Math.round(lots.reduce((s, l) => s + f(l), 0) * 10 ** dp) / 10 ** dp;
+        return { ...h, broker, quantity: total((l) => l.quantity, 4), invested: total((l) => l.invested, 2), purchase_date: lots.find((l) => l.purchase_date)?.purchase_date ?? null };
+      }),
+    );
     const perShare = (h) => (h.quantity > 0 ? Math.round((h.invested / h.quantity) * 100) / 100 : null);
     const csv = toCsv(
-      ['Symbol', 'Name', 'Quantity', 'Invested', 'Purchase Price', 'Purchase Date', ...(named ? ['Portfolio'] : [])],
-      holdings.map((h) => [
-        h.symbol, h.name, h.quantity, h.invested, perShare(h), h.purchase_date, ...(named ? [nameOf.get(h.portfolioId)] : []),
+      ['Symbol', 'Name', 'Quantity', 'Invested', 'Purchase Price', 'Purchase Date', ...(withBrokers ? ['Broker'] : []), ...(named ? ['Portfolio'] : [])],
+      rows.map((h) => [
+        h.symbol, h.name, h.quantity, h.invested, perShare(h), h.purchase_date,
+        ...(withBrokers ? [h.broker] : []), ...(named ? [nameOf.get(h.portfolioId)] : []),
       ]),
     );
     res.set('Content-Type', 'text/csv; charset=utf-8');
@@ -85,6 +103,7 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
       z.object({ items: z.array(holdingSchema).min(1, 'nothing to import').max(MAX_IMPORT_ROWS, `too many rows (max ${MAX_IMPORT_ROWS})`) }),
       req.body,
     );
+    const names = await store.brokerNames(req.session.user.id);
     const result = await importHoldings({
       store,
       tracker,
@@ -92,14 +111,14 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
       maxHoldings: config.maxHoldingsPerUser,
       userId: req.session.user.id,
       portfolioId: await targetPortfolio(req),
-      rows: items.map((it, i) => ({ line: i + 1, ...it })),
+      rows: items.map((it, i) => ({ line: i + 1, ...it, broker: canonicalBroker(it.broker, names) })),
     });
     res.json(result);
   });
 
   api.post('/holdings', limiter('add-holding', 60_000, 20), async (req, res) => {
     const userId = req.session.user.id;
-    const { symbol, quantity: qtyIn, invested: investedIn, purchaseDate, merge, portfolioId: bodyPortfolio } = parse(holdingSchema, req.body);
+    const { symbol, quantity: qtyIn, invested: investedIn, purchaseDate, merge, portfolioId: bodyPortfolio, broker = null } = await withBroker(userId, parse(holdingSchema, req.body));
     if (!qtyIn && !investedIn) throw new HttpError(400, 'enter the quantity, the amount invested, or both');
     const portfolioId = await targetPortfolio(req, bodyPortfolio);
     const current = (await store.listHoldings(userId, portfolioId)).find((h) => h.symbol === symbol);
@@ -126,12 +145,12 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
 
     if (current) {
       // Another buy of a stock already held: record it as its own purchase (with its own date).
-      const merged = await store.addLot(userId, current.id, { quantity, invested, purchaseDate: purchaseDate ?? null });
+      const merged = await store.addLot(userId, current.id, { quantity, invested, purchaseDate: purchaseDate ?? null, broker });
       if (!merged) throw new HttpError(404, 'not found');
       return res.json({ ...merged, merged: true, ...(priceOn ? { priceOn } : {}) });
     }
     // First purchase of this stock in this portfolio: create the holding.
-    const holding = await store.addHolding(userId, { symbol, name: quote.name, quantity, invested, purchaseDate: purchaseDate ?? null, portfolioId });
+    const holding = await store.addHolding(userId, { symbol, name: quote.name, quantity, invested, purchaseDate: purchaseDate ?? null, broker, portfolioId });
     // History is shared between users, so only fetch it if nobody holds this symbol yet.
     const have = (await store.getSeriesMany([symbol], addDays(istDate(), -60))).get(symbol);
     if (have.length < 20) await tracker.backfill(symbol).catch(() => 0);
@@ -141,7 +160,7 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
 
   api.put('/holdings/:id', async (req, res) => {
     const id = parseId(req.params.id);
-    const body = parse(holdingUpdateSchema, req.body);
+    const body = await withBroker(req.session.user.id, parse(holdingUpdateSchema, req.body));
     const updated = await store.updateHolding(req.session.user.id, id, body);
     if (!updated) throw new HttpError(404, 'not found');
     res.json(updated);
@@ -157,7 +176,7 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
 
   // Edit or remove one purchase of a stock; the stock's totals follow.
   api.put('/holdings/:id/lots/:lotId', async (req, res) => {
-    const body = parse(holdingUpdateSchema, req.body);
+    const body = await withBroker(req.session.user.id, parse(holdingUpdateSchema, req.body));
     const updated = await store.updateLot(req.session.user.id, parseId(req.params.id), parseId(req.params.lotId), body);
     if (!updated) throw new HttpError(404, 'not found');
     res.json(updated);
@@ -175,12 +194,30 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
     res.status(204).end();
   });
 
+  // ---------- brokers ----------
+  // The names to offer, and for purchases with no broker, where the Kite sync suggests they are.
+  api.get('/brokers', async (req, res) => {
+    const userId = req.session.user.id;
+    const [used, kite] = await Promise.all([store.brokerNames(userId), kiteSync.brokerHints(userId)]);
+    res.json({ used, common: COMMON_BROKERS.filter((b) => !used.includes(b)), ...kite });
+  });
+
+  // Say which broker many purchases are with, in one go.
+  api.put('/brokers/lots', limiter('lot-brokers', 60_000, 20), async (req, res) => {
+    const userId = req.session.user.id;
+    const { groups } = parse(lotBrokersSchema, req.body);
+    const used = await store.brokerNames(userId);
+    res.json({ count: await store.setLotBrokers(userId, groups.map((g) => ({ ...g, broker: canonicalBroker(g.broker, used) }))) });
+  });
+
   // ---------- sales ----------
-  // Sell some or all shares of a stock. Purchases are used oldest first; a fully sold stock leaves the holdings
-  // and its sale stays in the history.
+  // Sell some or all shares of a stock. Purchases with the sale's broker are used oldest first; a fully sold stock leaves
+  // the holdings and its sale stays in the history.
   const saleFailure = (out) => {
     if (out.status === 'missing') throw new HttpError(404, 'not found');
     if (out.status === 'cap') throw new HttpError(400, `you can track up to ${config.maxHoldingsPerUser} stocks, so this stock cannot come back to your holdings`);
+    const broker = brokerProblem(out);
+    if (broker) throw new HttpError(400, broker);
     if (out.status === 'too_many') throw new HttpError(400, `you only hold ${out.held} shares`);
     if (out.status === 'before_purchase') {
       throw new HttpError(400, `the sale date is before a purchase made on ${out.date} (shares are sold oldest first)`);
@@ -188,7 +225,7 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
   };
 
   api.post('/holdings/:id/sell', limiter('sell', 60_000, 30), async (req, res) => {
-    const body = parse(sellSchema, req.body);
+    const body = await withBroker(req.session.user.id, parse(sellSchema, req.body));
     const out = await store.sellShares(req.session.user.id, parseId(req.params.id), body);
     saleFailure(out);
     res.json({ sale: out.sale, holding: out.holding, closed: out.holding === null });
@@ -197,7 +234,7 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
   // Fix a mistake in a sale: the shares go back to your holding and are sold again with the new figures.
   // Either all of it happens or none of it.
   api.put('/sales/:id', limiter('sale-edit', 60_000, 30), async (req, res) => {
-    const body = parse(sellSchema, req.body);
+    const body = await withBroker(req.session.user.id, parse(sellSchema, req.body));
     const out = await store.updateSale(req.session.user.id, parseId(req.params.id), body, { maxHoldings: config.maxHoldingsPerUser });
     saleFailure(out);
     res.json({ sale: out.sale, holding: out.holding, closed: out.holding === null });

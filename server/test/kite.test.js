@@ -271,3 +271,60 @@ test('the after-close reminder: Telegram users of the sync, once a day, on tradi
     await t.close();
   }
 });
+
+test('shares held with another broker: hints, labelling, and sales that leave them alone', async () => {
+  const kite = fakeKite();
+  const t = await setup({ env, deps: { kiteFetch: kite.fetch } });
+  try {
+    const u = await t.login('a@example.test');
+    // 4 AAA bought first, elsewhere; then 6 in Kite. BBB is all in Kite.
+    await u.call('POST', '/api/holdings', { symbol: 'AAA.NS', quantity: 4, invested: 200, purchaseDate: addDays(today, -300) });
+    await u.call('POST', '/api/holdings', { symbol: 'AAA.NS', quantity: 6, invested: 600, purchaseDate: addDays(today, -30), merge: true });
+    await u.call('POST', '/api/holdings', { symbol: 'BBB.NS', quantity: 5, invested: 250, purchaseDate: addDays(today, -30) });
+    kite.holdings = [inKite('AAA', 6, 100), inKite('BBB', 5, 50)];
+    await sync(t, u);
+    const [aaa, bbb] = (await u.call('GET', '/api/holdings')).body;
+    const [away, mine] = aaa.lots.map((l) => l.id);
+    const brokers = async () => { const { used, hints, mixed } = (await u.call('GET', '/api/brokers')).body; return { used, hints, mixed }; };
+    assert.deepEqual(await brokers(), { used: [], hints: { [bbb.lots[0].id]: 'kite' }, mixed: {} }, 'no hint while a difference is open');
+
+    let r = await review(u);
+    assert.deepEqual(r.items.map((i) => [i.type, i.symbol, i.quantity]), [['extra', 'AAA.NS', 4]]);
+    await u.call('POST', '/api/kite/leave-out', { takenAt: r.takenAt, symbols: ['AAA.NS'] });
+    assert.deepEqual(await brokers(), { used: [], hints: { [away]: 'elsewhere', [mine]: 'kite', [bbb.lots[0].id]: 'kite' }, mixed: { [aaa.id]: 4 } });
+
+    // Selling in Kite must not use up the older shares elsewhere, so the brokers have to be set first.
+    kite.holdings = [inKite('AAA', 4, 100, { used_quantity: 2 }), inKite('BBB', 5, 50)];
+    kite.trades = [trade('AAA', 'SELL', 2, 120)];
+    await sync(t, u);
+    r = await review(u);
+    assert.deepEqual(r.items.map((i) => [i.type, i.symbol, i.quantity]), [['sell', 'AAA.NS', 2]]);
+    const refused = (await apply(u, r, [{ id: r.items[0].id }])).body;
+    assert.deepEqual([refused.sold, refused.errors[0].symbol], [0, 'AAA.NS']);
+    assert.match(refused.errors[0].error, /set the broker of each purchase first/);
+    assert.deepEqual((await brokers()).hints, { [away]: 'elsewhere', [mine]: 'kite', [bbb.lots[0].id]: 'kite' }, 'an order still to save doesn\'t hide the hints');
+
+    await u.call('PUT', '/api/brokers/lots', { groups: [{ broker: 'Groww', lotIds: [away] }, { broker: 'Zerodha', lotIds: [mine] }] });
+    assert.deepEqual((await t.db.query('SELECT quantity FROM kite_offsets')).rows.map((x) => Number(x.quantity)), [0], 'not counted twice');
+    r = await review(u);
+    assert.deepEqual(r.items.map((i) => [i.type, i.symbol, i.quantity]), [['sell', 'AAA.NS', 2]], 'labelling changes nothing else');
+    assert.equal((await apply(u, r, [{ id: r.items[0].id }])).body.sold, 1, 'the same trade can still be saved');
+    const sale = (await u.call('GET', '/api/sales')).body.items[0];
+    assert.deepEqual([sale.broker, sale.costBasis, sale.realised], ['Zerodha', 200, 40]);
+    assert.deepEqual((await review(u)).items, []);
+    assert.deepEqual((await brokers()).mixed, {});
+
+    // A purchase in Kite is saved as Zerodha's, and one added for another broker isn't compared.
+    kite.holdings = [inKite('AAA', 4, 100), inKite('BBB', 5, 50)];
+    kite.trades = [trade('AAA', 'BUY', 1, 110)];
+    await u.call('POST', '/api/holdings', { symbol: 'AAA.NS', quantity: 9, invested: 990, purchaseDate: today, merge: true, broker: 'Groww' });
+    await sync(t, u);
+    r = await review(u);
+    assert.deepEqual(r.items.map((i) => [i.type, i.quantity, i.suggested]), [['buy', 1, true]]);
+    await apply(u, r, [{ id: r.items[0].id }]);
+    const lots = (await u.call('GET', '/api/holdings')).body[0].lots.map((l) => [l.broker, l.quantity]);
+    assert.deepEqual(lots, [['Groww', 4], ['Zerodha', 4], ['Groww', 9], ['Zerodha', 1]]);
+  } finally {
+    await t.close();
+  }
+});

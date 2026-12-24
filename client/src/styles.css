@@ -398,6 +398,16 @@ tr.sell-row > td { padding: 0; }
 /* Header portfolio picker */
 .picker select { padding: 5px 8px; font-size: 13px; max-width: 180px; }
 .move { margin-top: 6px; }
+.broker-other { display: inline-flex; align-items: center; gap: 8px; }
+.broker-other input { width: 11em; min-width: 0; }
+.set-brokers { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.set-brokers p { margin: 0; }
+.set-brokers ul { list-style: none; margin: 0; padding: 0; }
+.set-brokers li { border-top: 1px solid var(--line); padding: 8px 0; }
+.broker-row { display: flex; justify-content: space-between; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.broker-row.purchase { padding: 4px 0 4px 14px; }
+.broker-row .actions button.link { padding: 0; background: none; color: var(--accent); }
+.broker-row select { width: 12.5em; padding: 5px 8px; font-size: 13px; }
 .move select { padding: 4px 6px; font-size: 12px; }
 
 /* Allocation targets */
