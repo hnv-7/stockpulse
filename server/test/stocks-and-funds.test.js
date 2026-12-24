@@ -164,6 +164,19 @@ test('stocks alone are split by sector and funds alone by category, with targets
   }
 });
 
+test('the list of portfolios says how many stocks and how many mutual funds each holds', async () => {
+  const { t, u, get } = await holdingBoth();
+  try {
+    const family = (await u.call('POST', '/api/portfolios', { name: 'Family' })).body.id;
+    await u.call('POST', '/api/holdings', { symbol: FLEXI, quantity: 1, invested: 50, portfolioId: family });
+    await u.call('POST', '/api/portfolios', { name: 'Empty' });
+    const counts = (await get('/api/portfolios')).map((p) => [p.name, p.stocks, p.funds, p.holdings]);
+    assert.deepEqual(counts, [['Main', 2, 1, 3], ['Family', 0, 1, 1], ['Empty', 0, 0, 0]]);
+  } finally {
+    await t.close();
+  }
+});
+
 test('a fund is grouped by what it invests in', () => {
   const g = (category, name = 'Some Fund - Direct Plan - Growth') => fundGroup({ name, category });
   assert.equal(g('Equity Scheme - Large & Mid Cap Fund'), 'Large & Mid Cap');
