@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api } from '../../api.js';
 import { money, price, signedMoney, pct, tone } from '../../format.js';
-import { todayIST, isFund } from './shared.js';
+import { todayIST, isFund, labelOf } from './shared.js';
 
 /**
  * Sell form for one stock. Purchases are sold oldest first, so the preview walks them the same way the server does
@@ -42,7 +42,7 @@ export default function SellRow({ h, onDone, onCancel }) {
     setBusy(true);
     try {
       await api.sell(h.id, { quantity: qty, salePrice: sp, charges: fee, saleDate });
-      onDone(fund ? h.name : h.symbol, qty);
+      onDone(labelOf(h), qty);
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -54,7 +54,7 @@ export default function SellRow({ h, onDone, onCancel }) {
       <td colSpan={8}>
         <div className="sell-panel">
           <div className="sell-head">
-            <strong>Sell {fund ? h.name : h.symbol}</strong>
+            <strong>Sell {labelOf(h)}</strong>
             <span className="muted small">You hold {h.quantity} {unit} · average cost {price(h.invested / h.quantity)} · oldest purchases are sold first</span>
           </div>
           <div className="row">

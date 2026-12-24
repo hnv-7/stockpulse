@@ -213,7 +213,8 @@ export function holdingRoutes(api, { store, tracker, config, limiter, lookups, d
   api.get('/sales', async (req, res) => {
     const userId = req.session.user.id;
     const scope = await data.scopeOf(req);
-    res.json({ totals: await store.salesTotals(userId, scope), items: await store.listSales(userId, 200, scope) });
+    const kind = parse(z.enum(['stocks', 'funds']).optional(), req.query.kind) ?? null; // both when left out
+    res.json({ totals: await store.salesTotals(userId, scope, kind), items: await store.listSales(userId, 200, scope, kind) });
   });
 
   // ---------- splits and bonus issues ----------

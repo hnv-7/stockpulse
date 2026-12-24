@@ -617,7 +617,7 @@ function xirrSub(c) {
   return parts.join(' · ');
 }
 
-export default function Dashboard({ report, period, setPeriod, goToStocks }) {
+export default function Dashboard({ report, period, setPeriod, goToStocks, goToFunds }) {
   const [selected, setSelected] = useState(null);
   const { sorted, sort, toggle } = useSort(report?.holdings ?? [], { key: 'value', dir: 'desc' });
 
@@ -625,9 +625,10 @@ export default function Dashboard({ report, period, setPeriod, goToStocks }) {
   if (!report.holdings.length) {
     return (
       <section className="card empty">
-        <h2>Add your first stock</h2>
+        <h2>Add your first stock or mutual fund</h2>
         <p>Enter each holding's quantity and the total amount you invested. Stock Beat tracks prices and builds your reports from there.</p>
-        <button className="primary" onClick={goToStocks}>Add stocks</button>
+        <button className="primary" onClick={goToStocks}>Add stocks</button>{' '}
+        <button onClick={goToFunds}>Add mutual funds</button>
       </section>
     );
   }
@@ -643,7 +644,7 @@ export default function Dashboard({ report, period, setPeriod, goToStocks }) {
         <div className="warn box split-notice" role="status">
           {pendingSplits.map((p) => p.symbol).join(', ')} had a split or bonus issue. Until you confirm{' '}
           {pendingSplits.length === 1 ? 'it' : 'them'}, your figures for {pendingSplits.length === 1 ? 'it are' : 'them are'} in the old shares.{' '}
-          <button onClick={goToStocks}>Review on Holdings</button>
+          <button onClick={goToStocks}>Review on My Stocks</button>
         </div>
       )}
       <div className="stats">
@@ -715,7 +716,7 @@ export default function Dashboard({ report, period, setPeriod, goToStocks }) {
                   <td className="r">
                     {price(r.price)}
                     {r.stale && <div><span className="stale" title="This price is older than expected. The next refresh will update it.">Stale · {timeAgo(r.priceAsOf)}</span></div>}
-                    {r.splitPending && <div><span className="stale" title="Confirm the split or bonus issue on the Holdings tab">Split to confirm</span></div>}
+                    {r.splitPending && <div><span className="stale" title="Confirm the split or bonus issue on the My Stocks tab">Split to confirm</span></div>}
                   </td>
                   <td className="r">{price(r.avgCost)}</td>
                   <td className="r">{money(r.value)}</td>

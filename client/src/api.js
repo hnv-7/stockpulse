@@ -77,7 +77,7 @@ export const api = {
   removeLot: (id, lotId) => request('DELETE', `/holdings/${id}/lots/${lotId}`),
   removeHolding: (id) => request('DELETE', `/holdings/${id}`),
   sell: (id, s) => request('POST', `/holdings/${id}/sell`, s),
-  sales: () => request('GET', scoped('/sales')),
+  sales: (kind) => request('GET', scoped(`/sales${kind ? `?kind=${kind}` : ''}`)),
   updateSale: (id, s) => request('PUT', `/sales/${id}`, s),
   removeSale: (id) => request('DELETE', `/sales/${id}`),
   watchlist: () => request('GET', '/watchlist'),

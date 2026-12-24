@@ -4,9 +4,10 @@ import { api } from '../api.js';
 /**
  * "Company or symbol" input with NSE/BSE suggestions (arrow keys, Enter and Escape work in the list).
  * The parent owns the text (`query`) and the chosen suggestion (`picked`, null while typing).
- * `onType` runs on every keystroke, e.g. to clear a form message.
+ * `onType` runs on every keystroke, e.g. to clear a form message. `only` ('stocks' or 'funds') limits the suggestions.
  */
-export default function SymbolSearch({ id, query, setQuery, picked, setPicked, onType, label = 'Company or symbol' }) {
+export default function SymbolSearch({ id, query, setQuery, picked, setPicked, onType, label = 'Company or symbol',
+  placeholder = 'e.g. Infosys, INFY.NS or Parag Parikh Flexi Cap', only = null }) {
   const [results, setResults] = useState([]);
   const [active, setActive] = useState(-1); // highlighted suggestion, -1 = none
   const timer = useRef();
@@ -34,7 +35,10 @@ export default function SymbolSearch({ id, query, setQuery, picked, setPicked, o
       const q = latest.current;
       api
         .search(q)
-        .then((r) => { if (q === latest.current) setResults(r); }) // ignore out-of-date responses
+        .then((r) => {
+          if (q !== latest.current) return; // ignore out-of-date responses
+          setResults(only ? r.filter((x) => (x.exchange === 'MF') === (only === 'funds')) : r);
+        })
         .catch(() => setResults([]));
     }, 300);
   };
@@ -72,7 +76,7 @@ export default function SymbolSearch({ id, query, setQuery, picked, setPicked, o
           value={query}
           onChange={(e) => onQuery(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="e.g. Infosys, INFY.NS or Parag Parikh Flexi Cap"
+          placeholder={placeholder}
           required
           maxLength={40}
           autoComplete="off"
