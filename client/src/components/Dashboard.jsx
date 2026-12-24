@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSort, SortTh } from '../sort.jsx';
 import {
   Area,
@@ -16,33 +16,55 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../api.js';
+import { readPref, writePref } from '../prefs.js';
 import { money, compactMoney, price, pct, signedMoney, tone, shortDate, timeAgo, PERIOD_LABEL, PERIOD_VS } from '../format.js';
+import { isFund, labelOf, shortNames } from './holdings/shared.js';
 
 const GREEN = 'var(--chart-green)';
 const RED = 'var(--chart-red)';
 const BLUE = 'var(--chart-blue)';
 
-function Stat({ label, value, sub, cls = '' }) {
-  return (
-    <div className="stat">
-      <div className="stat-label">{label}</div>
-      <div className={`stat-value ${cls}`}>{value}</div>
-      {sub && <div className={`stat-sub ${cls}`}>{sub}</div>}
-    </div>
-  );
+/** What the dashboard can be about, and how each is worded: stocks (with ETFs), mutual funds, or both together. */
+const SIDES = {
+  stocks: { title: 'My Stocks', one: 'stock', many: 'stocks', whole: 'your stocks', price: 'price' },
+  funds: { title: 'My MFs', one: 'fund', many: 'funds', whole: 'your funds', price: 'NAV' },
+  both: { title: 'Both together', one: 'holding', many: 'holdings', whole: 'your portfolio', price: 'price' },
+};
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+
+/**
+ * Loads a card's data for one side, and again when the side or `deps` change. load(kind) asks the API, where kind is
+ * left out for both together. Until the new answer is in, the card keeps the last one, dimmed (`busy`), so the page
+ * holds its shape; `about` is the side it is for, so a card's words always match its figures. An answer overtaken by a
+ * later choice is dropped.
+ */
+function useSideData(load, side, deps, fallback = null) {
+  const [shown, setShown] = useState({ data: null, about: side });
+  const [busy, setBusy] = useState(true);
+  useEffect(() => {
+    let latest = true;
+    const show = (data) => {
+      if (!latest) return;
+      setShown({ data, about: side });
+      setBusy(false);
+    };
+    setBusy(true);
+    load(side === 'both' ? undefined : side).then(show, () => show(fallback));
+    return () => { latest = false; };
+  }, [side, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...shown, busy };
 }
 
-function PortfolioChart() {
+function PortfolioChart({ side }) {
   const [range, setRange] = useState('3m');
-  const [data, setData] = useState([]);
-  useEffect(() => {
-    api.portfolioHistory(range).then(setData).catch(() => setData([]));
-  }, [range]);
+  const { data, about, busy } = useSideData((kind) => api.portfolioHistory(range, kind), side, [range], []);
+  const { whole } = SIDES[about];
+  if (!data) return null;
 
   return (
-    <section className="card">
+    <section className={busy ? 'card busy' : 'card'} aria-busy={busy}>
       <div className="card-head">
-        <h2>Portfolio value over time</h2>
+        <h2>Value of {whole} over time</h2>
         <div className="seg">
           {['1m', '3m', '6m', '1y'].map((r) => (
             <button key={r} className={range === r ? 'on' : ''} aria-pressed={range === r} onClick={() => setRange(r)}>{r.toUpperCase()}</button>
@@ -52,7 +74,7 @@ function PortfolioChart() {
       {data.length < 2 ? (
         <p className="muted">Not enough history yet.</p>
       ) : (
-        <div role="img" aria-label={`Portfolio value from ${money(data[0].value)} on ${shortDate(data[0].date)} to ${money(data[data.length - 1].value)} on ${shortDate(data[data.length - 1].date)}. You invested ${money(data[data.length - 1].invested)}.`}>
+        <div role="img" aria-label={`Value of ${whole} from ${money(data[0].value)} on ${shortDate(data[0].date)} to ${money(data[data.length - 1].value)} on ${shortDate(data[data.length - 1].date)}. You invested ${money(data[data.length - 1].invested)}.`}>
         <ResponsiveContainer width="100%" height={260}>
           <ComposedChart data={data} margin={{ left: 8, right: 8, top: 8 }}>
             <CartesianGrid stroke="var(--grid)" vertical={false} />
@@ -66,7 +88,7 @@ function PortfolioChart() {
         </div>
       )}
       {data.length >= 2 && (
-        <p className="muted small">What you held on each day: purchases count from the day you bought them, and shares you sold count until the day you sold them.</p>
+        <p className="muted small">What you held on each day: purchases count from the day you bought them, and anything you sold counts until the day you sold it.</p>
       )}
     </section>
   );
@@ -106,20 +128,16 @@ function SinceBoughtText({ sp, name, partial }) {
   );
 }
 
-/** Your stocks against Nifty 50: this period, since you bought (same money, same days), and over time. */
-function BenchmarkCard({ period }) {
-  const [summary, setSummary] = useState(null);
+/** One side against Nifty 50: this period, since you bought (same money, same days), and over time. */
+function BenchmarkCard({ period, side }) {
   const [range, setRange] = useState('3m');
-  const [hist, setHist] = useState(null);
-  useEffect(() => {
-    api.benchmark(period).then(setSummary).catch(() => setSummary({ available: false, name: 'Nifty 50' }));
-  }, [period]);
-  useEffect(() => {
-    api.benchmarkHistory(range).then(setHist).catch(() => setHist({ points: [] }));
-  }, [range]);
+  const { data: summary, about, busy } = useSideData((kind) => api.benchmark(period, kind), side, [period], { available: false, name: 'Nifty 50' });
+  const { data: hist, about: histAbout, busy: histBusy } = useSideData((kind) => api.benchmarkHistory(range, kind), side, [range], { points: [] });
 
   if (!summary) return null;
   const { name } = summary;
+  const { whole } = SIDES[about];
+  const charted = SIDES[histAbout].whole;
   if (!summary.available) {
     return (
       <section className="card">
@@ -143,10 +161,10 @@ function BenchmarkCard({ period }) {
       <div className="card-head">
         <h2>Compared with {name}</h2>
       </div>
-      <div className="bench-grid">
+      <div className={busy ? 'bench-grid busy' : 'bench-grid'} aria-busy={busy}>
         <div className="bench-block">
           <h3>{PERIOD_LABEL[period]}</h3>
-          <div className="bench-row"><span>Your stocks</span><strong className={tone(p.yoursPct)}>{pct(p.yoursPct)}</strong></div>
+          <div className="bench-row"><span>{capital(whole)}</span><strong className={tone(p.yoursPct)}>{pct(p.yoursPct)}</strong></div>
           <div className="bench-row"><span>{name}</span><strong className={tone(p.indexPct)}>{pct(p.indexPct)}</strong></div>
           <p className={`small ${p.yoursPct != null && p.indexPct != null ? tone(p.yoursPct - p.indexPct) : ''}`}>
             {versus(p.yoursPct != null && p.indexPct != null ? p.yoursPct - p.indexPct : null, name)}
@@ -167,7 +185,7 @@ function BenchmarkCard({ period }) {
       </div>
 
       <div className="card-head bench-chart-head">
-        <h3>Your stocks vs {name}</h3>
+        <h3>{capital(charted)} vs {name}</h3>
         <div className="seg">
           {['1m', '3m', '6m', '1y'].map((r) => (
             <button key={r} className={range === r ? 'on' : ''} aria-pressed={range === r} onClick={() => setRange(r)}>{r.toUpperCase()}</button>
@@ -175,32 +193,34 @@ function BenchmarkCard({ period }) {
         </div>
       </div>
       {points.length < 2 ? (
-        <p className="muted">Not enough history yet.</p>
+        <p className="muted">{histBusy ? 'Loading…' : 'Not enough history yet.'}</p>
       ) : (
-        <>
+        <div className={histBusy ? 'busy' : undefined} aria-busy={histBusy}>
           <p className="small">
-            Over {RANGE_LABEL[range]}: <span className="bench-key" style={{ background: BLUE }} /> your stocks{' '}
+            Over {RANGE_LABEL[range]}: <span className="bench-key" style={{ background: BLUE }} /> {charted}{' '}
             <strong className={tone(last.yoursPct)}>{pct(last.yoursPct)}</strong>,{' '}
             <span className="bench-key" style={{ background: ORANGE }} /> {name} <strong className={tone(last.indexPct)}>{pct(last.indexPct)}</strong>.
           </p>
-          <div role="img" aria-label={`Over ${RANGE_LABEL[range]}, your stocks ${pct(last.yoursPct)} and ${name} ${pct(last.indexPct)}.`}>
+          <div role="img" aria-label={`Over ${RANGE_LABEL[range]}, ${charted} ${pct(last.yoursPct)} and ${name} ${pct(last.indexPct)}.`}>
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={points} margin={{ left: 8, right: 8, top: 8 }}>
                 <CartesianGrid stroke="var(--grid)" vertical={false} />
                 <XAxis dataKey="date" tickFormatter={shortDate} minTickGap={40} fontSize={12} />
                 <YAxis domain={['auto', 'auto']} width={56} fontSize={12} tickFormatter={(v) => `${v > 0 ? '+' : ''}${Math.round(v)}%`} />
                 <ReferenceLine y={0} stroke="var(--zero)" />
-                <Tooltip formatter={(v, n) => [pct(v), n === 'yoursPct' ? 'Your stocks' : name]} labelFormatter={shortDate} />
+                <Tooltip formatter={(v, n) => [pct(v), n === 'yoursPct' ? capital(charted) : name]} labelFormatter={shortDate} />
                 <Line type="monotone" dataKey="yoursPct" stroke={BLUE} strokeWidth={2} dot={false} />
                 <Line type="monotone" dataKey="indexPct" stroke={ORANGE} strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
-        </>
+        </div>
       )}
       <p className="muted small">
-        Your line counts only the shares you held through each day, so buying and selling don't show up as gains or losses.
-        Dividends aren't included on either side.
+        Your line counts only what you held through each day, so buying and selling don't show up as gains or losses.{' '}
+        {histAbout === 'funds'
+          ? `A growth fund's NAV includes the dividends its shares pay it; the ${name} figures don't include any.`
+          : "Dividends aren't included on either side."}
       </p>
     </section>
   );
@@ -321,20 +341,26 @@ function Rebalance({ plan }) {
   );
 }
 
-/** How the portfolio splits by sector, how much sits in its largest stocks, and how far it is from your targets. */
-function AllocationCard() {
-  const [data, setData] = useState(null);
+/**
+ * How one side splits (stocks by sector, funds by category) and how much sits in its largest holdings. Target shares and
+ * how to get to them cover everything held, so they come with both together, or with stocks when that is all there is
+ * (`everything`). onTargets goes to both together.
+ */
+function AllocationCard({ side, everything, nameOf, onTargets }) {
   const [editing, setEditing] = useState(false);
-  const load = () => api.allocation().then(setData).catch(() => setData(null));
-  useEffect(() => { load(); }, []);
+  const [saved, setSaved] = useState(0); // goes up with each save, to load the new targets
+  const whole = everything && side !== 'funds';
+  const { data, about, busy } = useSideData((kind) => api.allocation(whole ? undefined : kind), side, [whole, saved]);
   if (!data || !data.sectors.length) return null;
+  const words = SIDES[about];
+  const unknown = about === 'funds' ? 'Category not known' : UNKNOWN_SECTOR;
   const [largest] = data.top;
   const target = new Map((data.targets ?? []).map((t) => [t.sector, t.pct]));
   return (
-    <section className="card">
+    <section className={busy ? 'card busy' : 'card'} aria-busy={busy}>
       <div className="card-head">
         <h2>Where your money is</h2>
-        {!editing && <button onClick={() => setEditing(true)}>{data.targets?.length ? 'Edit targets' : 'Set targets'}</button>}
+        {data.targets && !editing && <button onClick={() => setEditing(true)}>{data.targets.length ? 'Edit targets' : 'Set targets'}</button>}
       </div>
       <ul className="alloc">
         {data.sectors.map((s) => {
@@ -342,27 +368,32 @@ function AllocationCard() {
           return (
             <li key={s.sector ?? 'unknown'}>
               <div className="alloc-head">
-                <span className={s.sector ? '' : 'muted'}>{s.sector ?? UNKNOWN_SECTOR}</span>
+                <span className={s.sector ? '' : 'muted'}>{s.sector ?? unknown}</span>
                 <strong>{s.weightPct.toFixed(1)}%{t != null && <span className="muted small"> / target {t}%</span>}</strong>
               </div>
               <div className="alloc-bar" aria-hidden="true">
                 <span style={{ width: `${s.weightPct}%` }} />
                 {t != null && <i className="alloc-target" style={{ left: `${Math.min(t, 100)}%` }} />}
               </div>
-              <div className="muted small">{money(s.value)} · {s.stocks.map(ticker).join(', ')}</div>
+              <div className="muted small">{money(s.value)} · {s.stocks.map(nameOf).join(', ')}</div>
             </li>
           );
         })}
       </ul>
       <p className="small">
-        Your largest stock, {ticker(largest.symbol)}, is {largest.weightPct.toFixed(1)}% of your portfolio
-        {data.top.length > 1 && <>; your top {data.top.length} ({data.top.map((t) => ticker(t.symbol)).join(', ')}) are {data.topPct.toFixed(1)}%</>}.
+        Your largest {words.one}, {nameOf(largest.symbol)}, is {largest.weightPct.toFixed(1)}% of {words.whole}
+        {data.top.length > 1 && <>; your top {data.top.length} ({data.top.map((t) => nameOf(t.symbol)).join(', ')}) are {data.topPct.toFixed(1)}%</>}.
       </p>
-      {editing && (
+      {about === 'stocks' && !data.targets && (
+        <p className="muted small">
+          Target shares and rebalancing cover stocks and MFs together. <button className="link" onClick={onTargets}>See them for both</button>
+        </p>
+      )}
+      {data.targets && editing && (
         <TargetEditor
           sectors={data.sectors}
-          targets={data.targets ?? []}
-          onSaved={() => { setEditing(false); load(); }}
+          targets={data.targets}
+          onSaved={() => { setEditing(false); setSaved(saved + 1); }}
           onCancel={() => setEditing(false)}
         />
       )}
@@ -379,14 +410,14 @@ function AllocationCard() {
 const eventDay = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 
 /** Results and ex-dividend dates in the next few weeks, for stocks you hold or watch. */
-function ComingUpCard() {
+function ComingUpCard({ hidden }) {
   const [data, setData] = useState(null);
   useEffect(() => {
     api.events().then(setData).catch(() => setData(null));
   }, []);
   if (!data) return null;
   return (
-    <section className="card">
+    <section className="card" hidden={hidden}>
       <h2>Coming up</h2>
       {data.items.length === 0 ? (
         <p className="muted small">
@@ -415,7 +446,7 @@ function ComingUpCard() {
 }
 
 /** Dividends received, by stock and most recent first. */
-function DividendsCard() {
+function DividendsCard({ hidden }) {
   const [data, setData] = useState(null);
   const [all, setAll] = useState(false);
   useEffect(() => {
@@ -424,7 +455,7 @@ function DividendsCard() {
   if (!data) return null;
   if (!data.payments.length) {
     return (
-      <section className="card">
+      <section className="card" hidden={hidden}>
         <h2>Dividends</h2>
         <p className="muted">
           {data.pending > 0 ? 'Looking up dividends for your stocks…' : 'No dividends since you bought your stocks.'}
@@ -434,7 +465,7 @@ function DividendsCard() {
   }
   const shown = all ? data.payments : data.payments.slice(0, 5);
   return (
-    <section className="card">
+    <section className="card" hidden={hidden}>
       <div className="card-head">
         <h2>Dividends</h2>
         <div className="sell-total">
@@ -479,23 +510,25 @@ function DividendsCard() {
   );
 }
 
-function ContributionChart({ rows, period }) {
+function ContributionChart({ rows, period, side, nameOf }) {
+  const { one, whole } = SIDES[side];
   const data = rows
     .filter((r) => r.periodChangeValue != null)
-    .map((r) => ({ symbol: r.symbol.replace(/\.(NS|BO)$/, ''), change: Math.round(r.periodChangeValue) }))
+    .map((r) => ({ symbol: r.symbol, name: nameOf(r.symbol), change: Math.round(r.periodChangeValue) }))
     .sort((a, b) => a.change - b.change);
   if (!data.length) return null;
   return (
     <section className="card">
-      <h2>What moved your portfolio — {PERIOD_LABEL[period].toLowerCase()}</h2>
-      <p className="muted">Rupee change in each stock's value vs {PERIOD_VS[period]}. Red bars are pulling you down.</p>
-      <div role="img" aria-label={`Change in value by stock, ${PERIOD_LABEL[period].toLowerCase()}: ${[...data].reverse().map((d) => `${d.symbol} ${signedMoney(d.change)}`).join(', ')}.`}>
+      <h2>What moved {whole} — {PERIOD_LABEL[period].toLowerCase()}</h2>
+      <p className="muted">Rupee change in each {one}'s value vs {PERIOD_VS[period]}. Red bars are pulling you down.</p>
+      <div role="img" aria-label={`Change in value by ${one}, ${PERIOD_LABEL[period].toLowerCase()}: ${[...data].reverse().map((d) => `${d.name} ${signedMoney(d.change)}`).join(', ')}.`}>
       <ResponsiveContainer width="100%" height={Math.max(160, data.length * 34)}>
         <BarChart data={data} layout="vertical" margin={{ left: 16, right: 24 }}>
           <CartesianGrid stroke="var(--grid)" horizontal={false} />
           <XAxis type="number" tickFormatter={(v) => signedMoney(v)} fontSize={12} />
-          <YAxis type="category" dataKey="symbol" width={90} fontSize={12} />
-          <Tooltip formatter={(v) => [signedMoney(v), 'Change']} />
+          {/* Funds go by name, which takes more room than a ticker. */}
+          <YAxis type="category" dataKey="name" width={side === 'stocks' ? 90 : 132} fontSize={12} interval={0} />
+          <Tooltip formatter={(v) => [signedMoney(v), 'Change']} itemStyle={{ color: 'var(--text)' }} />
           <ReferenceLine x={0} stroke="var(--zero)" />
           <Bar dataKey="change" radius={2}>
             {data.map((d) => (
@@ -510,7 +543,9 @@ function ContributionChart({ rows, period }) {
 }
 
 function StockDetail({ row, period, onClose }) {
-  const [range, setRange] = useState('3m');
+  const fund = isFund(row.symbol);
+  const [chosen, setRange] = useState('3m');
+  const range = fund && chosen === '1d' ? '3m' : chosen; // a fund has one price a day, its NAV
   const [hist, setHist] = useState(null);
   useEffect(() => {
     api.stockHistory(row.symbol, range).then(setHist).catch(() => setHist({ points: [] }));
@@ -521,9 +556,9 @@ function StockDetail({ row, period, onClose }) {
   return (
     <section className="card">
       <div className="card-head">
-        <h2>{row.symbol} <span className="muted">{row.name}</span></h2>
+        <h2>{fund ? row.name : <>{row.symbol} <span className="muted">{row.name}</span></>}</h2>
         <div className="seg">
-          {['1d', '1m', '3m', '6m', '1y'].map((r) => (
+          {(fund ? ['1m', '3m', '6m', '1y'] : ['1d', '1m', '3m', '6m', '1y']).map((r) => (
             <button key={r} className={range === r ? 'on' : ''} aria-pressed={range === r} onClick={() => setRange(r)}>
               {r === '1d' ? 'Intraday' : r.toUpperCase()}
             </button>
@@ -537,7 +572,7 @@ function StockDetail({ row, period, onClose }) {
       {points.length < 2 ? (
         <p className="muted">{intraday ? 'Intraday points build up from the price refreshes at about 9:30, 12:30 and 15:30 IST.' : 'Not enough history yet.'}</p>
       ) : (
-        <div role="img" aria-label={`${row.symbol} price from ${price(points[0].price)} to ${price(points[points.length - 1].price)}. Your average cost is ${price(row.avgCost)}.`}>
+        <div role="img" aria-label={`${labelOf(row)} ${fund ? 'NAV' : 'price'} from ${price(points[0].price)} to ${price(points[points.length - 1].price)}. Your average cost is ${price(row.avgCost)}.`}>
         <ResponsiveContainer width="100%" height={240}>
           <LineChart data={points} margin={{ left: 8, right: 8, top: 8 }}>
             <CartesianGrid stroke="var(--grid)" vertical={false} />
@@ -547,8 +582,8 @@ function StockDetail({ row, period, onClose }) {
               minTickGap={40}
               fontSize={12}
             />
-            <YAxis domain={['auto', 'auto']} width={64} fontSize={12} tickFormatter={(v) => `₹${Math.round(v)}`} />
-            <Tooltip formatter={(v) => [price(v), 'Price']} labelFormatter={(v) => (intraday ? new Date(v).toLocaleString('en-IN') : shortDate(v))} />
+            <YAxis domain={['auto', 'auto']} width={64} fontSize={12} tickFormatter={(v) => (v < 100 ? price(v) : `₹${Math.round(v)}`)} />
+            <Tooltip formatter={(v) => [price(v), fund ? 'NAV' : 'Price']} labelFormatter={(v) => (intraday ? new Date(v).toLocaleString('en-IN') : shortDate(v))} />
             {hist?.avgCost && <ReferenceLine y={hist.avgCost} stroke="var(--ref)" strokeDasharray="4 4" />}
             <Line type="monotone" dataKey="price" stroke={BLUE} strokeWidth={2} dot={false} />
           </LineChart>
@@ -559,15 +594,16 @@ function StockDetail({ row, period, onClose }) {
   );
 }
 
-function Insights({ report, period, onPick }) {
+function Insights({ report, period, side, nameOf, onPick }) {
   const { draggers, dips, laggards } = report;
+  const { one, whole, price: priceWord } = SIDES[side];
   const label = PERIOD_LABEL[period].toLowerCase();
   const List = ({ items, render, empty }) =>
     items.length ? (
       <ul className="insight-list">
         {items.slice(0, 5).map((r) => (
-          <li key={r.symbol}>
-            <button className="link" onClick={() => onPick(r.symbol)}>{r.symbol}</button>
+          <li key={r.symbol} className={isFund(r.symbol) ? 'long' : undefined}>
+            <button className="link" onClick={() => onPick(r.symbol)}>{nameOf(r.symbol)}</button>
             <span>{render(r)}</span>
           </li>
         ))}
@@ -582,26 +618,26 @@ function Insights({ report, period, onPick }) {
         <h3>Dragging you down <span className="muted">({label})</span></h3>
         <List
           items={draggers}
-          empty="No stock lost value in this period."
+          empty={`No ${one} lost value in this period.`}
           render={(r) => <><span className="neg">{signedMoney(r.periodChangeValue)}</span> <span className="muted">({pct(r.periodChangePct)})</span></>}
         />
       </section>
       <section className="card">
         <h3>Buy-the-dip candidates</h3>
-        <p className="muted small">Still in profit overall, but price fell {label}.</p>
+        <p className="muted small">Still in profit overall, but {priceWord} fell {label}.</p>
         <List
           items={dips}
-          empty="No profitable stock is down in this period."
+          empty={`No profitable ${one} is down in this period.`}
           render={(r) => <><span className="neg">{pct(r.periodChangePct)}</span> <span className="muted">· {pct(r.fromHighPct)} from 52w high</span></>}
         />
       </section>
       <section className="card">
-        <h3>Lagging the portfolio</h3>
-        <p className="muted small">Lower return on cost than your overall {pct(report.totals.pnlPct)}.</p>
+        <h3>Lagging the rest</h3>
+        <p className="muted small">Lower return on cost than {whole} overall ({pct(report.totals.pnlPct)}).</p>
         <List
           items={laggards}
-          empty="Every stock is at or above your average return."
-          render={(r) => <><span className={tone(r.pnlPct)}>{pct(r.pnlPct)}</span> <span className="muted">· {r.weightPct?.toFixed(1)}% of portfolio</span></>}
+          empty={`Every ${one} is at or above your average return.`}
+          render={(r) => <><span className={tone(r.pnlPct)}>{pct(r.pnlPct)}</span> <span className="muted">· {r.weightPct?.toFixed(1)}% of {whole}</span></>}
         />
       </section>
     </div>
@@ -617,9 +653,122 @@ function xirrSub(c) {
   return parts.join(' · ');
 }
 
+/** One figure on a card: what it is, the amount, the same as a percentage, and a note under it. */
+function Figure({ label, value, share, note, cls = '', main = false, title }) {
+  return (
+    <div className={main ? 'main' : undefined} title={title}>
+      <dt>{label}</dt>
+      <dd className={cls}>{value}{share && <span className="small"> ({share})</span>}</dd>
+      {note && <dd className="note">{note}</dd>}
+    </div>
+  );
+}
+
+/**
+ * The headline figures of one side. With onShow the card is also a switch: choosing it makes the rest of the page about
+ * that side. `slim` puts it all on one line, for both together.
+ */
+function SideCard({ side, report, period, slim = false, shown = false, onShow }) {
+  const { totals, realised, holdings } = report;
+  const { title } = SIDES[side];
+  const held = holdings.length > 0;
+  const cover = totals.xirrCoverage;
+  const allDated = cover.holdings === cover.of && cover.sales === cover.salesOf;
+  const sold = `${realised.count} ${realised.count === 1 ? 'sale' : 'sales'} · ${money(realised.proceeds - realised.charges)} received`;
+  return (
+    <section className={['card side', slim && 'slim', onShow && 'pick', shown && 'on'].filter(Boolean).join(' ')} onClick={onShow}>
+      <div className="side-head">
+        <h2>{onShow ? <button type="button" aria-pressed={shown}>{title}</button> : title}</h2>
+        {!slim && <span className="muted small">{held ? `${holdings.length} held` : 'None held now'}</span>}
+        {onShow && <span className="side-hint" aria-hidden="true">{shown ? 'Shown below' : 'Show'}</span>}
+      </div>
+      <dl className="figures">
+        {held && (
+          <>
+            <Figure main label="Current value" value={money(totals.value)} />
+            <Figure label="Invested" value={money(totals.invested)} />
+            <Figure label="Overall profit" value={signedMoney(totals.pnl)} share={pct(totals.pnlPct)} cls={tone(totals.pnl)} />
+            <Figure label={PERIOD_LABEL[period]} value={signedMoney(totals.changeValue)} share={pct(totals.changePct)} cls={tone(totals.changeValue)} title={`vs ${PERIOD_VS[period]}`} />
+          </>
+        )}
+        {(held || totals.xirrPct != null) && (
+          <Figure label="XIRR (annualised)" value={pct(totals.xirrPct)} note={slim || allDated ? null : xirrSub(cover)} cls={tone(totals.xirrPct)} title={xirrSub(cover)} />
+        )}
+        {realised.count > 0 && (
+          <Figure label="Profit booked (sold)" value={signedMoney(realised.realised)} note={slim ? null : sold} cls={tone(realised.realised)} title={sold} />
+        )}
+      </dl>
+    </section>
+  );
+}
+
+/** Every holding on one side, sortable by any column. */
+function HoldingsList({ rows, side, period, nameOf, selected, onPick }) {
+  const { one, many, price: priceWord } = SIDES[side];
+  const named = useMemo(() => rows.map((r) => ({ ...r, label: labelOf(r) })), [rows]);
+  // A fund's plan and option ("Direct Plan - Growth") go under its name, which leaves room for the figures.
+  const planOf = (r) => r.name.slice(nameOf(r.symbol).length).replace(/^[\s–-]+/, '');
+  const { sorted, sort, toggle } = useSort(named, { key: 'value', dir: 'desc' });
+  return (
+    <section className="card">
+      <h2>All your {many} <span className="muted">({rows.length})</span></h2>
+      <p className="muted small">
+        Click a column heading to sort. XIRR is the yearly rate that turns what you paid into today's value, counted from the purchase date.
+        Holdings without a purchase date are left out. For positions held under a year it is an extrapolated figure and can look extreme.
+      </p>
+      <div className="table-wrap">
+        <table className="figures-table">
+          <thead>
+            <tr>
+              <SortTh label={capital(one)} k="label" textual right={false} sort={sort} toggle={toggle} />
+              <SortTh label={capital(priceWord)} k="price" sort={sort} toggle={toggle} />
+              <SortTh label="Avg cost" k="avgCost" sort={sort} toggle={toggle} />
+              <SortTh label="Value" k="value" sort={sort} toggle={toggle} />
+              <SortTh label="Profit ₹" k="pnl" sort={sort} toggle={toggle} />
+              <SortTh label="Profit %" k="pnlPct" sort={sort} toggle={toggle} />
+              <SortTh label="XIRR" k="xirrPct" sort={sort} toggle={toggle} />
+              <SortTh label={PERIOD_LABEL[period]} k="periodChangePct" sort={sort} toggle={toggle} />
+              <SortTh label="From 52w high" k="fromHighPct" sort={sort} toggle={toggle} />
+              <SortTh label="Weight" k="weightPct" sort={sort} toggle={toggle} />
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((r) => (
+              <tr key={r.symbol} className={selected === r.symbol ? 'sel' : ''} onClick={() => onPick(r.symbol)}>
+                <td>
+                  {isFund(r.symbol)
+                    ? <><strong>{nameOf(r.symbol)}</strong><div className="muted small">{[planOf(r), r.symbol].filter(Boolean).join(' · ')}</div></>
+                    : <><strong>{r.symbol}</strong><div className="muted small">{r.name}</div></>}
+                </td>
+                <td className="r">
+                  {price(r.price)}
+                  {r.stale && <div><span className="stale" title="This price is older than expected. The next refresh will update it.">Stale · {timeAgo(r.priceAsOf)}</span></div>}
+                  {r.splitPending && <div><span className="stale" title="Confirm the split or bonus issue on the My Stocks tab">Split to confirm</span></div>}
+                </td>
+                <td className="r">{price(r.avgCost)}</td>
+                <td className="r">{money(r.value)}</td>
+                <td className={`r ${tone(r.pnl)}`}>{signedMoney(r.pnl)}</td>
+                <td className={`r ${tone(r.pnlPct)}`}>{pct(r.pnlPct)}</td>
+                <td className={`r ${tone(r.xirrPct)}`} title={r.purchaseDate ? `Held since ${r.purchaseDate} (${r.daysHeld} days)` : 'Add a purchase date to see XIRR'}>{pct(r.xirrPct)}</td>
+                <td className={`r ${tone(r.periodChangePct)}`}>{pct(r.periodChangePct)}</td>
+                <td className={`r ${tone(r.fromHighPct)}`}>{pct(r.fromHighPct)}</td>
+                <td className="r">{r.weightPct == null ? '—' : `${r.weightPct.toFixed(1)}%`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Stocks and mutual funds each have a card with their own figures, and the rest of the page is about one of them at a
+ * time (or both together). report: the /report response, with `stocks` and `funds` reported on their own.
+ */
 export default function Dashboard({ report, period, setPeriod, goToStocks, goToFunds }) {
   const [selected, setSelected] = useState(null);
-  const { sorted, sort, toggle } = useSort(report?.holdings ?? [], { key: 'value', dir: 'desc' });
+  const [chosen, setChosen] = useState(() => readPref('dashboard', 'stocks')); // remembered in this browser
 
   if (!report) return <p className="muted">Loading…</p>;
   if (!report.holdings.length) {
@@ -633,9 +782,18 @@ export default function Dashboard({ report, period, setPeriod, goToStocks, goToF
     );
   }
 
-  const { totals } = report;
-  const selectedRow = report.holdings.find((h) => h.symbol === selected);
+  const reports = { stocks: report.stocks, funds: report.funds, both: report };
+  // A kind that was held but is all sold keeps its card for the profit booked; there is nothing to show below it.
+  const cards = ['stocks', 'funds'].filter((s) => reports[s].holdings.length > 0 || reports[s].realised.count > 0);
+  const choice = cards.length > 1; // otherwise there is only one kind, and the page is about that
+  const sides = [...cards.filter((s) => reports[s].holdings.length > 0), ...(choice ? ['both'] : [])];
+  const side = sides.includes(chosen) ? chosen : sides[0];
+  const show = (s) => { setChosen(s); writePref('dashboard', s); };
+  const switchTo = (s) => (choice && sides.includes(s) ? () => show(s) : undefined);
 
+  const { holdings } = reports[side];
+  const nameOf = shortNames(report.holdings);
+  const selectedRow = holdings.find((h) => h.symbol === selected);
   const pendingSplits = report.pendingSplits ?? [];
 
   return (
@@ -647,29 +805,15 @@ export default function Dashboard({ report, period, setPeriod, goToStocks, goToF
           <button onClick={goToStocks}>Review on My Stocks</button>
         </div>
       )}
-      <div className="stats">
-        <Stat label="Stocks held" value={report.holdings.length} />
-        <Stat label="Invested" value={money(totals.invested)} />
-        <Stat label="Current value" value={money(totals.value)} />
-        <Stat label="Overall profit" value={signedMoney(totals.pnl)} sub={pct(totals.pnlPct)} cls={tone(totals.pnl)} />
-        <Stat label="XIRR (annualised)" value={pct(totals.xirrPct)} sub={xirrSub(totals.xirrCoverage)} cls={tone(totals.xirrPct)} />
-        {report.realised?.count > 0 && (
-          <Stat
-            label="Profit booked (sold)"
-            value={signedMoney(report.realised.realised)}
-            sub={`${report.realised.count} ${report.realised.count === 1 ? 'sale' : 'sales'} · ${money(report.realised.proceeds - report.realised.charges)} received`}
-            cls={tone(report.realised.realised)}
-          />
-        )}
-        <Stat
-          label={PERIOD_LABEL[period]}
-          value={signedMoney(totals.changeValue)}
-          sub={`${pct(totals.changePct)} vs ${PERIOD_VS[period]}`}
-          cls={tone(totals.changeValue)}
-        />
+      <div className="sides">
+        {cards.map((s) => (
+          <SideCard key={s} side={s} report={reports[s]} period={period} shown={choice && side === s} onShow={switchTo(s)} />
+        ))}
+        {choice && <SideCard slim side="both" report={report} period={period} shown={side === 'both'} onShow={switchTo('both')} />}
       </div>
 
       <div className="period-bar">
+        {choice && <h2>{SIDES[side].title}</h2>}
         <span>Report period</span>
         <div className="seg">
           {Object.entries(PERIOD_LABEL).map(([k, v]) => (
@@ -678,60 +822,16 @@ export default function Dashboard({ report, period, setPeriod, goToStocks, goToF
         </div>
       </div>
 
-      <Insights report={report} period={period} onPick={setSelected} />
-      <ComingUpCard />
+      <Insights report={reports[side]} period={period} side={side} nameOf={nameOf} onPick={setSelected} />
+      {/* Funds have no results dates or dividends of their own. Hidden rather than removed, so they are loaded only once. */}
+      <ComingUpCard hidden={choice && side === 'funds'} />
       {selectedRow && <StockDetail row={selectedRow} period={period} onClose={() => setSelected(null)} />}
-      <ContributionChart rows={report.holdings} period={period} />
-      <PortfolioChart />
-      <BenchmarkCard period={period} />
-      <AllocationCard />
-      <DividendsCard />
-
-      <section className="card">
-        <h2>All holdings <span className="muted">({report.holdings.length})</span></h2>
-        <p className="muted small">
-          Click a column heading to sort. XIRR is the yearly rate that turns what you paid into today's value, counted from the purchase date.
-          Holdings without a purchase date are left out. For positions held under a year it is an extrapolated figure and can look extreme.
-        </p>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <SortTh label="Stock" k="symbol" textual right={false} sort={sort} toggle={toggle} />
-                <SortTh label="Price" k="price" sort={sort} toggle={toggle} />
-                <SortTh label="Avg cost" k="avgCost" sort={sort} toggle={toggle} />
-                <SortTh label="Value" k="value" sort={sort} toggle={toggle} />
-                <SortTh label="Profit ₹" k="pnl" sort={sort} toggle={toggle} />
-                <SortTh label="Profit %" k="pnlPct" sort={sort} toggle={toggle} />
-                <SortTh label="XIRR" k="xirrPct" sort={sort} toggle={toggle} />
-                <SortTh label={PERIOD_LABEL[period]} k="periodChangePct" sort={sort} toggle={toggle} />
-                <SortTh label="From 52w high" k="fromHighPct" sort={sort} toggle={toggle} />
-                <SortTh label="Weight" k="weightPct" sort={sort} toggle={toggle} />
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((r) => (
-                <tr key={r.symbol} className={selected === r.symbol ? 'sel' : ''} onClick={() => setSelected(r.symbol)}>
-                  <td><strong>{r.symbol}</strong><div className="muted small">{r.name}</div></td>
-                  <td className="r">
-                    {price(r.price)}
-                    {r.stale && <div><span className="stale" title="This price is older than expected. The next refresh will update it.">Stale · {timeAgo(r.priceAsOf)}</span></div>}
-                    {r.splitPending && <div><span className="stale" title="Confirm the split or bonus issue on the My Stocks tab">Split to confirm</span></div>}
-                  </td>
-                  <td className="r">{price(r.avgCost)}</td>
-                  <td className="r">{money(r.value)}</td>
-                  <td className={`r ${tone(r.pnl)}`}>{signedMoney(r.pnl)}</td>
-                  <td className={`r ${tone(r.pnlPct)}`}>{pct(r.pnlPct)}</td>
-                  <td className={`r ${tone(r.xirrPct)}`} title={r.purchaseDate ? `Held since ${r.purchaseDate} (${r.daysHeld} days)` : 'Add a purchase date to see XIRR'}>{pct(r.xirrPct)}</td>
-                  <td className={`r ${tone(r.periodChangePct)}`}>{pct(r.periodChangePct)}</td>
-                  <td className={`r ${tone(r.fromHighPct)}`}>{pct(r.fromHighPct)}</td>
-                  <td className="r">{r.weightPct == null ? '—' : `${r.weightPct.toFixed(1)}%`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <ContributionChart rows={holdings} period={period} side={side} nameOf={nameOf} />
+      <PortfolioChart side={side} />
+      <BenchmarkCard period={period} side={side} />
+      <AllocationCard side={side} everything={!choice || side === 'both'} nameOf={nameOf} onTargets={() => show('both')} />
+      <DividendsCard hidden={side === 'funds'} />
+      <HoldingsList rows={holdings} side={side} period={period} nameOf={nameOf} selected={selected} onPick={setSelected} />
     </>
   );
 }

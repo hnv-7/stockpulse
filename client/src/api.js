@@ -6,6 +6,12 @@ let scope = 'all';
 export const setScope = (s) => { scope = s == null ? 'all' : String(s); };
 const scoped = (path) => (scope === 'all' ? path : `${path}${path.includes('?') ? '&' : '?'}portfolio=${encodeURIComponent(scope)}`);
 
+/** '?range=3m&kind=funds' from the values that are set. kind: 'stocks' or 'funds', left out for both together. */
+const query = (params) => {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
+  return q ? `?${q}` : '';
+};
+
 async function request(method, path, body) {
   const headers = {};
   if (body) headers['content-type'] = 'application/json';
@@ -56,14 +62,14 @@ export const api = {
   renamePortfolio: (id, name) => request('PUT', `/portfolios/${id}`, { name }),
   removePortfolio: (id) => request('DELETE', `/portfolios/${id}`),
   report: (period) => request('GET', scoped(`/report?period=${period}`)),
-  portfolioHistory: (range) => request('GET', scoped(`/portfolio/history?range=${range}`)),
-  benchmark: (period) => request('GET', scoped(`/benchmark?period=${period}`)),
+  portfolioHistory: (range, kind) => request('GET', scoped(`/portfolio/history${query({ range, kind })}`)),
+  benchmark: (period, kind) => request('GET', scoped(`/benchmark${query({ period, kind })}`)),
   capitalGains: (fy) => request('GET', scoped(`/capital-gains${fy ? `?fy=${fy}` : ''}`)),
-  allocation: () => request('GET', scoped('/allocation')),
+  allocation: (kind) => request('GET', scoped(`/allocation${query({ kind })}`)),
   setTargets: (targets) => request('PUT', scoped('/allocation/targets'), { targets }),
   dividends: () => request('GET', scoped('/dividends')),
   events: () => request('GET', scoped('/events')),
-  benchmarkHistory: (range) => request('GET', scoped(`/benchmark/history?range=${range}`)),
+  benchmarkHistory: (range, kind) => request('GET', scoped(`/benchmark/history${query({ range, kind })}`)),
   markets: () => request('GET', '/markets'),
   marketSector: (key) => request('GET', `/markets/sectors/${encodeURIComponent(key)}`),
   stockHistory: (symbol, range) =>
@@ -77,7 +83,7 @@ export const api = {
   removeLot: (id, lotId) => request('DELETE', `/holdings/${id}/lots/${lotId}`),
   removeHolding: (id) => request('DELETE', `/holdings/${id}`),
   sell: (id, s) => request('POST', `/holdings/${id}/sell`, s),
-  sales: (kind) => request('GET', scoped(`/sales${kind ? `?kind=${kind}` : ''}`)),
+  sales: (kind) => request('GET', scoped(`/sales${query({ kind })}`)),
   updateSale: (id, s) => request('PUT', `/sales/${id}`, s),
   removeSale: (id) => request('DELETE', `/sales/${id}`),
   watchlist: () => request('GET', '/watchlist'),

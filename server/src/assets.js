@@ -29,6 +29,21 @@ export function kindOf({ symbol, kind = null, name = '' }) {
   return /\bETF\b|BEES\b/i.test(name ?? '') || /BEES\.(NS|BO)$/.test(symbol) ? 'etf' : 'stock';
 }
 
+/** AMFI categories that read better in other words. */
+const FUND_GROUP = { ELSS: 'ELSS (tax saver)', 'Index Funds': 'Index funds', 'FoF Domestic': 'Funds of funds', 'FoF Overseas': 'Overseas funds' };
+
+/**
+ * What a fund invests in, for splitting funds among themselves: its AMFI category without the scheme type, so
+ * "Equity Scheme - Large & Mid Cap Fund" is "Large & Mid Cap". Gold and silver funds go together by name, because AMFI
+ * files them with every other fund of funds. null when the category isn't known.
+ */
+export function fundGroup({ name = '', category = null }) {
+  if (/\b(gold|silver)\b/i.test(name ?? '')) return 'Gold and silver';
+  if (!category) return null;
+  const group = category.replace(/^.*?\bscheme\s*-\s*/i, '').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim();
+  return FUND_GROUP[group] ?? group.replace(/ fund$/i, '');
+}
+
 /** 'equity' or 'other' (see above). info: {kind, industry} from stock_info, where a fund's industry is its category. */
 export function taxClass({ symbol, name = '', info = null }) {
   const kind = kindOf({ symbol, kind: info?.kind, name });
