@@ -88,3 +88,29 @@ export const targetsSchema = z.object({
     .refine((ts) => new Set(ts.map((t) => t.sector)).size === ts.length, 'each sector can have one target')
     .refine((ts) => ts.reduce((s, t) => s + t.pct, 0) <= 100.0001, 'targets add up to more than 100%'),
 });
+
+// ---------- Kite sync ----------
+const takenAt = z.number().int().positive();
+export const kiteApplySchema = z.object({
+  takenAt,
+  items: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(200),
+        // Only for differences from an earlier day, where Kite doesn't say when or at what price. The day's own trades
+        // are saved with Kite's figures whatever is sent here.
+        quantity: positive.optional(),
+        date: z.string().refine(isPastOrToday, 'enter a valid date, not in the future').optional(),
+        invested: positive.optional(),
+        price: positive.optional(),
+        charges: z.number().finite().min(0).max(1e12).optional(),
+      }),
+    )
+    .min(1, 'nothing to save')
+    .max(100, 'save up to 100 changes at a time')
+    .refine((items) => new Set(items.map((i) => i.id)).size === items.length, 'a change appears twice'),
+});
+export const kiteLeaveOutSchema = z.object({ takenAt, symbols: z.array(symbolSchema).min(1).max(100) });
+export const kiteSettingsSchema = z
+  .object({ remind: z.boolean().optional(), portfolioId: portfolioIdSchema })
+  .refine((s) => s.remind !== undefined || s.portfolioId !== undefined, 'nothing to change');

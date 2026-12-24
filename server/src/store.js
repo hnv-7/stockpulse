@@ -4,6 +4,7 @@ import { watchlistQueries } from './store/watchlist.js';
 import { marketDataQueries } from './store/market-data.js';
 import { alertQueries } from './store/alerts.js';
 import { splitQueries } from './store/splits.js';
+import { kiteQueries } from './store/kite.js';
 
 export { DEFAULT_PORTFOLIO } from './store/holdings.js';
 
@@ -23,5 +24,6 @@ export function createStore(db) {
     ...marketDataQueries(db, helpers),
     ...alertQueries(db, helpers),
     ...splitQueries(db, helpers),
+    ...kiteQueries(db, helpers),
   };
 }
